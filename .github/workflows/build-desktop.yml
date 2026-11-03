@@ -17,7 +17,7 @@ jobs:
           - platform: windows-x64
             runner: windows-latest
           - platform: linux-x64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
     steps:
       - name: Check out Xovra
         uses: actions/checkout@v4
@@ -97,4 +97,4 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --title "Xovra $version" \
-            --notes "Xovra 0.1.8 improves live download progress, distinguishes video and audio format availability, limits concurrent media processing to reduce memory use, and keeps four recent links on the home screen while preserving full local history. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."
+            --notes "Xovra 0.1.9 improves live download progress, distinguishes video and audio format availability, limits concurrent media processing to reduce memory use, and keeps four recent links on the home screen while preserving full local history. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."
