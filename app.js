@@ -102,7 +102,7 @@ function readHistory() {
   } catch { return []; }
 }
 function writeHistory(items) {
-  try { localStorage.setItem(historyKey, JSON.stringify(items.slice(0, 30))); return true; }
+  try { localStorage.setItem(historyKey, JSON.stringify(items)); return true; }
   catch { return false; }
 }
 function saveMedia(media) {
@@ -126,9 +126,10 @@ function addFavicon(container, url) {
   }, { once: true });
   box.append(image); container.append(box);
 }
-function renderHistory(target, emptyText = 'Links you check will appear here.') {
+function renderHistory(target, emptyText = 'Links you check will appear here.', limit = null) {
   target.replaceChildren();
-  const items = readHistory();
+  const allItems = readHistory();
+  const items = Number.isInteger(limit) && limit > 0 ? allItems.slice(0, limit) : allItems;
   if (!items.length) {
     const empty = document.createElement('p'); empty.className = 'recent-empty'; empty.textContent = emptyText; target.append(empty); return;
   }
@@ -146,7 +147,7 @@ function renderHistory(target, emptyText = 'Links you check will appear here.') 
   }
 }
 function renderRecent() {
-  renderHistory($('#recent-list'));
+  renderHistory($('#recent-list'), 'Links you check will appear here.', 4);
   $('#clear-recent').hidden = readHistory().length === 0;
 }
 
@@ -267,23 +268,27 @@ function addFormatResult(media, index) {
   for (const [value, label] of [['source', 'Original audio'], ['mp3', 'MP3'], ['m4a', 'M4A'], ['opus', 'Opus'], ['wav', 'WAV'], ['flac', 'FLAC']]) { const opt = document.createElement('option'); opt.value = value; opt.textContent = label; output.append(opt); }
   formatLabelEl.append(fieldTitle, select); controls.append(modeGroup, formatLabelEl, output);
   const download = document.createElement('button'); download.type = 'button'; download.className = 'download-action'; download.textContent = 'Download';
-  const formatCount = media.formatCount || media.formats.length;
+
   const note = document.createElement('p'); note.className = 'format-note';
   const status = document.createElement('p'); status.className = 'result-status'; status.hidden = true;
   card.append(controls, note, download, status);
 
-  let mode = 'video';
+  let mode = media.videoFormatCount === 0 && media.audioFormatCount > 0 ? 'audio' : 'video';
   const populate = () => {
     const choices = media.formats.filter(format => mode === 'video' ? format.hasVideo : format.hasAudio);
     const qualityChoices = groupedFormats(choices, mode);
     select.replaceChildren();
-    const best = document.createElement('option'); best.value = 'best'; best.textContent = mode === 'video' ? 'Best available video + audio' : 'Best available audio'; select.append(best);
+    const best = document.createElement('option'); best.value = 'best'; best.textContent = mode === 'video' ? 'Best available video + audio' : 'Best available audio'; best.disabled = choices.length === 0; select.append(best);
+    select.disabled = choices.length === 0;
     for (const format of qualityChoices) {
       const option = document.createElement('option'); option.value = format.id; option.textContent = formatLabel(format); select.append(option);
     }
-    note.textContent = mode === 'video'
-      ? `${formatCount} formats from the source · ${qualityChoices.length} quality choices · saved as MP4.`
-      : `${formatCount} formats from the source · ${qualityChoices.length} audio choices.`;
+    const availableCount = mode === 'video' ? (media.videoFormatCount ?? choices.length) : (media.audioFormatCount ?? choices.length);
+    note.textContent = choices.length === 0
+      ? (mode === 'video' ? 'No downloadable video formats were found. Try Audio or another link.' : 'No downloadable audio formats were found for this link.')
+      : mode === 'video'
+        ? `${availableCount} video formats · ${qualityChoices.length} quality choices · saved as MP4.`
+        : `${availableCount} audio formats · ${qualityChoices.length} quality choices.`;
     download.disabled = choices.length === 0;
     fieldTitle.textContent = mode === 'video' ? 'Video quality' : 'Audio quality';
     output.hidden = mode !== 'audio';

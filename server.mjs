@@ -18,7 +18,7 @@ let PORT = Number(process.env.XOVRA_PORT || 4317);
 const MAX_BODY = 64 * 1024;
 const MAX_ANALYSES = 3;
 const MAX_QUEUE = 40;
-const DOWNLOAD_CONCURRENCY = 2;
+const DOWNLOAD_CONCURRENCY = 1;
 const APP_VERSION = process.env.XOVRA_APP_VERSION || process.env.npm_package_version || JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const LATEST_RELEASE_API = 'https://api.github.com/repos/Diaxo1/Xovra-video-downloader-/releases/latest';
 const RELEASE_PAGE = 'https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest';
@@ -140,7 +140,7 @@ function run(command, args, { timeout = 15_000, maxOutput = 1024 * 1024, onLine,
       }
       if (onLine) {
         target.buffer += piece;
-        const lines = target.buffer.split(/\r?\n/);
+        const lines = target.buffer.split(/\r\n|\r|\n/);
         target.buffer = lines.pop() || '';
         for (const line of lines) onLine(line, stream);
       }
@@ -278,7 +278,10 @@ function normalizeInfo(info, sourceUrl) {
     duration: Number.isFinite(info.duration) ? info.duration : null,
     hasVideo: formats.some(format => format.hasVideo),
     hasAudio: formats.some(format => format.hasAudio),
-    formatCount: formats.length,
+    formatCount: visibleFormats.length,
+    sourceFormatCount: formats.length,
+    videoFormatCount: visibleFormats.filter(format => format.hasVideo).length,
+    audioFormatCount: visibleFormats.filter(format => format.hasAudio).length,
     thumbnail: publicThumbnail(info),
     webpageUrl: typeof info.webpage_url === 'string' ? info.webpage_url : sourceUrl,
     formats: visibleFormats
@@ -404,6 +407,7 @@ function updateJob(job, changes) {
 }
 
 function parseProgress(line, job) {
+  line = line.replace(/\u001b\[[0-9;]*m/g, '').trimStart();
   if (line.startsWith('XOVRA_FILE:')) {
     const output = line.slice('XOVRA_FILE:'.length).trim();
     if (output && path.isAbsolute(output)) job.outputPath = output;
@@ -429,6 +433,10 @@ function chooseFormat(analysis, id, mode, outputFormat) {
   return id;
 }
 
+function hasPendingDownloadWork() {
+  return [...jobs.values()].some(job => ['queued', 'downloading', 'processing'].includes(job.status));
+}
+
 async function createDownload(body) {
   const analysis = analyses.get(body.analysisId);
   if (!analysis || analysis.createdAt < Date.now() - 60 * 60 * 1000) throw fail(400, 'Analyze this link again before downloading.', 'analysis_expired');
@@ -437,11 +445,13 @@ async function createDownload(body) {
   if (outputFormat && !['mp3', 'm4a', 'opus', 'wav', 'flac'].includes(outputFormat)) throw fail(400, 'That audio output format is not supported.', 'invalid_output_format');
   const formatExpression = chooseFormat(analysis, String(body.formatId || 'best'), mode, outputFormat);
   const status = await engineStatus();
+  if (activeClipId || activeMediaToolId) throw fail(429, 'Finish the current clip or media tool before starting a download.', 'engine_busy');
   if (!status.ytdlp.available) throw fail(503, 'yt-dlp is missing. Run npm run setup:engine and restart Xovra.', 'ytdlp_missing');
   if (!status.ffmpeg.available && (mode === 'video' || outputFormat || formatExpression.includes('+'))) throw fail(503, 'FFmpeg is required to save video downloads as MP4 or convert audio. Install FFmpeg and restart Xovra.', 'ffmpeg_missing');
   const pending = [...jobs.values()].filter(job => ['queued', 'downloading', 'processing'].includes(job.status)).length;
   if (pending >= MAX_QUEUE) throw fail(429, 'The download queue is full. Wait for a job to finish first.', 'queue_full');
   await mkdir(DOWNLOAD_DIR, { recursive: true });
+  if (activeClipId || activeMediaToolId) throw fail(429, 'Finish the current clip or media tool before starting a download.', 'engine_busy');
   const id = randomUUID();
   const job = {
     id, analysisId: body.analysisId, url: analysis.sourceUrl, title: typeof body.title === 'string' ? body.title.slice(0, 200) : 'Media download',
@@ -469,7 +479,7 @@ async function runDownload({ job, formatExpression }) {
   if (!binary) { updateJob(job, { status: 'failed', error: 'yt-dlp is missing. Run npm run setup:engine.' }); return; }
   const ffmpeg = await findBinary('ffmpeg', ['-version']);
   const template = path.join(DOWNLOAD_DIR, '%(title).180B [%(id)s].%(ext)s');
-  const args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', formatExpression, '--output', template, '--windows-filenames', '--trim-filenames', '180', '--socket-timeout', '20'];
+  const args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', formatExpression, '--output', template, '--windows-filenames', '--trim-filenames', '180', '--socket-timeout', '20', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 2', '--postprocessor-args', 'VideoConvertor+ffmpeg_o:-threads 2'];
   if (ffmpeg && path.isAbsolute(ffmpeg.path)) args.push('--ffmpeg-location', ffmpeg.path);
   if (job.mode === 'audio') {
     args.push('--extract-audio');
@@ -550,13 +560,13 @@ async function runClip(job, binaryPath, ffmpegPath) {
   if (job.localMediaId) {
     job.outputPath = path.join(CLIP_DIR, safeToolFileBase(job.fileName) + ' clip-' + job.id.slice(0, 8) + (asGif ? '.gif' : '.mp4'));
     command = ffmpegPath;
-    args = ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y', '-ss', String(job.start), '-i', job.inputPath, '-t', String(job.end - job.start)];
+    args = ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y', '-ss', String(job.start), '-i', job.inputPath, '-t', String(job.end - job.start), '-filter_threads', '1', '-filter_complex_threads', '1'];
     if (asGif) args.push('-filter_complex', gifFilter, '-an', '-loop', '0');
     else args.push('-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart');
-    args.push(job.outputPath);
+    args.push('-threads', '2', job.outputPath);
     updateClipJob(job, { status: 'processing', progress: 0 });
   } else {
-    args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s', '--download-sections', section, '--force-keyframes-at-cuts', '--recode-video', 'mp4', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', 'bestvideo*+bestaudio/best', '--output', template, '--windows-filenames', '--trim-filenames', '140', '--socket-timeout', '20'];
+    args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s', '--download-sections', section, '--force-keyframes-at-cuts', '--recode-video', 'mp4', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 2', '--postprocessor-args', 'VideoConvertor+ffmpeg_o:-threads 2', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', 'bestvideo*+bestaudio/best', '--output', template, '--windows-filenames', '--trim-filenames', '140', '--socket-timeout', '20'];
     if (ffmpegPath && path.isAbsolute(ffmpegPath)) args.push('--ffmpeg-location', ffmpegPath);
     args.push(job.url);
     updateClipJob(job, { status: 'downloading', progress: 0 });
@@ -593,7 +603,7 @@ async function runClip(job, binaryPath, ffmpegPath) {
   }
 }
 async function createClip(body) {
-  if (activeClipId) throw fail(429, 'Finish or cancel the current clip before starting another.', 'clip_busy');
+  if (activeClipId || activeMediaToolId || hasPendingDownloadWork()) throw fail(429, 'Finish the current download or media tool before starting a clip.', 'engine_busy');
   const localMediaId = typeof body.localMediaId === 'string' ? body.localMediaId : null;
   const localMedia = localMediaId ? uploadedMedia.get(localMediaId) : null;
   if (localMediaId && !localMedia) throw fail(400, 'Choose the local file again before making a clip.', 'local_media_expired');
@@ -611,7 +621,7 @@ async function createClip(body) {
   const ffmpeg = await findBinary('ffmpeg', ['-version']);
   if (!ffmpeg) throw fail(503, 'FFmpeg is required to clip videos. Install FFmpeg and restart Xovra.', 'ffmpeg_missing');
   await mkdir(CLIP_DIR, { recursive: true });
-  if (activeClipId) throw fail(429, 'Finish or cancel the current clip before starting another.', 'clip_busy');
+  if (activeClipId || activeMediaToolId || hasPendingDownloadWork()) throw fail(429, 'Finish the current download or media tool before starting a clip.', 'engine_busy');
   const id = randomUUID();
   const job = { id, outputFormat, status: 'queued', progress: 0, fileName: localMedia?.title || analysis.title, outputName: null, outputPath: null, url: analysis?.sourceUrl || null, localMediaId, inputPath: localMedia?.filePath || null, start, end, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
   activeClipId = id;
@@ -672,18 +682,20 @@ function mediaToolFfmpegArgs(job, inputPath) {
     else if (job.outputFormat === 'opus') args.push('-c:a', 'libopus', '-b:a', '128k');
     else if (job.outputFormat === 'wav') args.push('-c:a', 'pcm_s16le');
     else if (job.outputFormat === 'flac') args.push('-c:a', 'flac');
+    args.push('-threads', '2');
     return [...args, job.outputPath];
   }
   args.push('-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn');
   if (job.operation === 'compress') {
     const crf = { smaller: '30', balanced: '26', higher: '22' }[job.quality] || '26';
-    args.push('-c:v', 'libx264', '-preset', 'medium', '-crf', crf, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart');
+    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', crf, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart');
   } else if (job.outputFormat === 'webm') {
-    args.push('-c:v', 'libvpx-vp9', '-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p', '-c:a', 'libopus', '-b:a', '128k');
+    args.push('-c:v', 'libvpx-vp9', '-crf', '32', '-b:v', '0', '-threads', '2', '-pix_fmt', 'yuv420p', '-c:a', 'libopus', '-b:a', '128k');
   } else {
-    args.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k');
+    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k');
     if (job.outputFormat === 'mp4') args.push('-movflags', '+faststart');
   }
+  args.push('-threads', '2', '-filter_threads', '1', '-filter_complex_threads', '1');
   return [...args, job.outputPath];
 }
 
@@ -701,7 +713,7 @@ async function runMediaTool(job, ytdlpPath, ffmpegPath) {
     } else {
       const sourceTemplate = path.join(workDir, 'source.%(ext)s');
       const sourceFormat = job.operation === 'audio' ? 'bestaudio/best' : 'bestvideo*+bestaudio/best';
-      const downloadArgs = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', sourceFormat, '--output', sourceTemplate, '--windows-filenames', '--socket-timeout', '20'];
+      const downloadArgs = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 2', '--format', sourceFormat, '--output', sourceTemplate, '--windows-filenames', '--socket-timeout', '20'];
       if (path.isAbsolute(ffmpegPath)) downloadArgs.push('--ffmpeg-location', ffmpegPath);
       downloadArgs.push(job.url);
       updateMediaToolJob(job, { status: 'downloading', progress: 0 });
@@ -733,7 +745,7 @@ async function runMediaTool(job, ytdlpPath, ffmpegPath) {
 }
 
 async function createMediaToolJob(body) {
-  if (activeMediaToolId) throw fail(429, 'Finish or cancel the current media tool before starting another.', 'media_tool_busy');
+  if (activeMediaToolId || activeClipId || hasPendingDownloadWork()) throw fail(429, 'Finish the current download or clip before starting a media tool.', 'engine_busy');
   const localMediaId = typeof body.localMediaId === 'string' ? body.localMediaId : null;
   const localMedia = localMediaId ? uploadedMedia.get(localMediaId) : null;
   if (localMediaId && !localMedia) throw fail(400, 'Choose the local file again before running this tool.', 'local_media_expired');
@@ -756,7 +768,7 @@ async function createMediaToolJob(body) {
   const ffmpeg = await findBinary('ffmpeg', ['-version']);
   if (!ffmpeg) throw fail(503, 'FFmpeg is required for media tools. Install it and restart Xovra.', 'ffmpeg_missing');
   await Promise.all([mkdir(TOOL_OUTPUT_DIR, { recursive: true }), mkdir(TOOL_WORK_DIR, { recursive: true })]);
-  if (activeMediaToolId) throw fail(429, 'Finish or cancel the current media tool before starting another.', 'media_tool_busy');
+  if (activeMediaToolId || activeClipId || hasPendingDownloadWork()) throw fail(429, 'Finish the current download or clip before starting a media tool.', 'engine_busy');
   const id = randomUUID();
   const job = { id, operation, outputFormat, quality, title: localMedia?.title || analysis.title, url: analysis?.sourceUrl || null, duration: localMedia?.duration ?? analysis?.duration ?? null, localMediaId, status: 'queued', progress: 0, inputPath: localMedia?.filePath || null, outputPath: null, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
   activeMediaToolId = id;
