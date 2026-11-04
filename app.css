@@ -715,7 +715,7 @@ body {
 .intro-copy-block { min-width: 0; }
 .eyebrow { display: flex; align-items: center; gap: 10px; margin-bottom: 15px; letter-spacing: .045em; }
 .eyebrow-divider { width: 24px; height: 1px; background: var(--line-strong); }
-.page-view h1 { font-size: clamp(58px, 5.6vw, 76px); line-height: .98; letter-spacing: -4.5px; }
+.page-view h1 { font-size: clamp(42px, 4.2vw, 54px); line-height: 1.02; letter-spacing: -2.8px; }
 .intro-copy { margin-top: 16px; font-size: 17px; }
 .hero-mark { display: none; }
 .workflow-card { width: min(360px, 37%); flex: 0 0 auto; display: grid; grid-template-columns: auto 14px auto 14px auto; align-items: center; gap: 8px; margin-bottom: 10px; padding: 15px 17px; border: 1px solid var(--line); border-radius: 18px; background: color-mix(in srgb, var(--surface-solid) 76%, transparent); }
@@ -791,7 +791,7 @@ body {
   .page-wrap { width: 100%; padding: 22px 16px 34px; }
   .intro { min-height: 0; display: grid; gap: 18px; margin-bottom: 18px; padding: 0 2px; }
   .eyebrow { margin-bottom: 10px; font-size: 11px; }
-  .page-view h1 { font-size: clamp(46px, 12vw, 58px); line-height: .98; letter-spacing: -3.2px; }
+  .page-view h1 { font-size: clamp(36px, 9vw, 44px); line-height: 1.04; letter-spacing: -2.1px; }
   .intro-copy { margin-top: 10px; font-size: 15px; }
   .workflow-card { width: 100%; grid-template-columns: auto minmax(0,1fr) auto minmax(0,1fr) auto; gap: 6px; margin: 0; padding: 11px 12px; border-radius: 15px; }
   .workflow-caption { grid-column: 1 / -1; font-size: 10px; }
@@ -940,4 +940,13 @@ html[data-theme="dark"] .recent-section { background: linear-gradient(145deg, #2
 }
 @media (max-width: 430px) {
   .url-composer { height: auto; }
+}
+
+
+/* Final type scale: keep page titles clear without letting them dominate. */
+.page-view h1 { font-size: clamp(42px, 4.2vw, 54px); line-height: 1.02; letter-spacing: -2.8px; }
+.page-view.secondary-view h1 { margin-bottom: 16px; font-size: 32px; line-height: 1.1; letter-spacing: -1px; }
+@media (max-width: 760px) {
+  .page-view h1 { font-size: clamp(36px, 9vw, 44px); line-height: 1.04; letter-spacing: -2.1px; }
+  .page-view.secondary-view h1 { margin-bottom: 10px; font-size: clamp(30px, 7.5vw, 36px); line-height: 1.08; letter-spacing: -1.4px; }
 }

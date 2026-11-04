@@ -354,7 +354,7 @@ let latestJobs = [];
 function downloadStatusLabel(job) {
   if (job.status === 'downloading') {
     const progress = Number(job.progress) || 0;
-    if (progress <= 0 && !job.speed) return 'Connecting to source…';
+    if (progress <= 0 && !job.speed) return job.statusText === 'Starting download' ? 'Starting download…' : 'Downloading…';
     return `Downloading · ${Math.round(progress)}%`;
   }
   if (job.status === 'processing') return job.statusText || 'Preparing file';
@@ -372,10 +372,10 @@ function makeJobRow(job) {
   if (['queued', 'downloading', 'processing'].includes(job.status)) {
     const progress = document.createElement('div'); progress.className = 'job-progress'; progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-valuemin', '0'); progress.setAttribute('aria-valuemax', '100');
     const indeterminate = job.status === 'downloading' && !(Number(job.progress) > 0);
-    if (indeterminate) { progress.classList.add('indeterminate'); progress.setAttribute('aria-valuetext', 'Connecting to source'); }
+    if (indeterminate) { progress.classList.add('indeterminate'); progress.setAttribute('aria-valuetext', job.statusText === 'Starting download' ? 'Starting download' : 'Downloading'); }
     else { progress.setAttribute('aria-valuenow', String(Math.round(job.progress || 0))); }
     const bar = document.createElement('span');
-    if (!indeterminate) bar.style.width = `${Math.max(3, Math.min(100, job.progress || 0))}%`;
+    if (!indeterminate) bar.style.width = job.status === 'queued' ? '0%' : `${Math.max(0, Math.min(100, job.progress || 0))}%`;
     progress.append(bar); row.append(progress);
     const stats = document.createElement('span'); stats.className = 'job-stats'; stats.textContent = [job.speed, job.eta ? `ETA ${job.eta}` : null].filter(Boolean).join(' · '); row.append(stats);
     addButton(row, 'Cancel', () => cancelJob(job.id), 'job-button');

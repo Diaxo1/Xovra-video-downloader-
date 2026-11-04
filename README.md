@@ -8,7 +8,7 @@ This source is published for inspection only; Xovra is not an open-source projec
 
 ## Download
 
-Download the latest desktop version (currently 0.1.9) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
+Download the latest desktop version (currently 1.0.0) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
 
 - **Windows x64:** use the latest `Xovra-<version>-Setup.exe` branded installer or the matching `.msi` package.
 - **Linux x64:** use `.deb` for Debian or Ubuntu, or `.rpm` for Fedora and other RPM-based distributions.
@@ -42,7 +42,7 @@ Available formats depend on the source and the media it provides. Xovra does not
 
 - Analyze a media link and choose among available video and audio formats.
 - Download supported media links.
-- Clip a section from a public video link or a file.
+- Clip a section from a public video link or a file, or export a short loop as a GIF.
 - Compress or convert video to MP4, WebM, MOV, or MKV.
 - Extract audio as MP3, M4A, Opus, WAV, or FLAC.
 - View download and recent-link history.

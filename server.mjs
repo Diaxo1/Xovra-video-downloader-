@@ -406,22 +406,42 @@ function updateJob(job, changes) {
   void persistJobs();
 }
 
+function readYtDlpProgress(rawLine) {
+  const line = rawLine.replace(/\u001b\[[0-9;]*m/g, '').trim();
+  const templateAt = line.indexOf('download:');
+  const templateLine = templateAt >= 0 ? line.slice(templateAt + 'download:'.length).trim() : '';
+  const parts = templateLine ? templateLine.split('|') : [];
+  const percentMatch = line.match(/(?:^|\s)(\d{1,3}(?:\.\d+)?)\s*%/);
+  let percent = percentMatch ? Number(percentMatch[1]) : Number.NaN;
+  if (!Number.isFinite(percent) && parts.length >= 6) {
+    const downloaded = Number(parts[3]);
+    const total = Number(parts[4]) || Number(parts[5]);
+    if (Number.isFinite(downloaded) && Number.isFinite(total) && total > 0) percent = downloaded / total * 100;
+  }
+  if (!(templateAt >= 0 || /\[download\]/i.test(line)) || !Number.isFinite(percent)) return null;
+  const nativeSpeed = line.match(/\bat\s+([\d.]+\s*[KMGT]?i?B\/s)/i)?.[1];
+  const nativeEta = line.match(/\bETA\s+([\w:.-]+)/i)?.[1];
+  const speedValue = (parts[1] || '').trim();
+  const etaValue = (parts[2] || '').trim();
+  return {
+    progress: Math.max(0, Math.min(100, percent)),
+    speed: speedValue && speedValue !== 'NA' ? speedValue : nativeSpeed || null,
+    eta: etaValue && etaValue !== 'NA' ? etaValue : nativeEta || null
+  };
+}
+
 function parseProgress(line, job) {
-  line = line.replace(/\u001b\[[0-9;]*m/g, '').trimStart();
-  if (line.startsWith('XOVRA_FILE:')) {
-    const output = line.slice('XOVRA_FILE:'.length).trim();
+  line = line.replace(/\u001b\[[0-9;]*m/g, '').trim();
+  const fileMarker = line.indexOf('XOVRA_FILE:');
+  if (fileMarker >= 0) {
+    const output = line.slice(fileMarker + 'XOVRA_FILE:'.length).trim();
     if (output && path.isAbsolute(output)) job.outputPath = output;
     return;
   }
-  if (line.startsWith('download:')) {
-    const parts = line.slice('download:'.length).split('|');
-    const percent = Number.parseFloat((parts[0] || '').replace('%', '').trim());
-    const speed = (parts[1] || '').trim();
-    const eta = (parts[2] || '').trim();
-    updateJob(job, { status: 'downloading', progress: Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : job.progress, speed: speed && speed !== 'NA' ? speed : null, eta: eta && eta !== 'NA' ? eta : null });
-  } else if (/merging|post-process|fixup|convert/i.test(line)) updateJob(job, { status: 'processing', statusText: 'Preparing file' });
+  const progress = readYtDlpProgress(line);
+  if (progress) updateJob(job, { status: 'downloading', ...progress, statusText: 'Downloading' });
+  else if (/merging|post-process|fixup|convert/i.test(line)) updateJob(job, { status: 'processing', statusText: 'Preparing file' });
 }
-
 function chooseFormat(analysis, id, mode, outputFormat) {
   if (id === 'best') return mode === 'audio' ? 'bestaudio/best' : 'bestvideo*+bestaudio/best';
   const format = analysis.formatIds.get(id);
@@ -479,7 +499,7 @@ async function runDownload({ job, formatExpression }) {
   if (!binary) { updateJob(job, { status: 'failed', error: 'yt-dlp is missing. Run npm run setup:engine.' }); return; }
   const ffmpeg = await findBinary('ffmpeg', ['-version']);
   const template = path.join(DOWNLOAD_DIR, '%(title).180B [%(id)s].%(ext)s');
-  const args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', formatExpression, '--output', template, '--windows-filenames', '--trim-filenames', '180', '--socket-timeout', '20', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 2', '--postprocessor-args', 'VideoConvertor+ffmpeg_o:-threads 2'];
+  const args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', formatExpression, '--output', template, '--windows-filenames', '--trim-filenames', '180', '--socket-timeout', '20', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 2', '--postprocessor-args', 'VideoConvertor+ffmpeg_o:-threads 2'];
   if (ffmpeg && path.isAbsolute(ffmpeg.path)) args.push('--ffmpeg-location', ffmpeg.path);
   if (job.mode === 'audio') {
     args.push('--extract-audio');
@@ -515,9 +535,9 @@ function clipProgress(line, job) {
     if (output && path.isAbsolute(output)) job.outputPath = output;
     return;
   }
-  if (line.startsWith('download:')) {
-    const percent = Number.parseFloat((line.slice('download:'.length).split('|')[0] || '').replace('%', '').trim());
-    updateClipJob(job, { status: 'downloading', progress: Number.isFinite(percent) ? Math.max(0, Math.min(99, percent)) : job.progress });
+  const downloadProgress = readYtDlpProgress(line);
+  if (downloadProgress) {
+    updateClipJob(job, { status: 'downloading', progress: Math.min(99, downloadProgress.progress) });
   } else {
     const match = line.match(/^out_time_(?:us|ms)=(\d+)$/);
     if (match && job.localMediaId) {
@@ -566,7 +586,7 @@ async function runClip(job, binaryPath, ffmpegPath) {
     args.push('-threads', '2', job.outputPath);
     updateClipJob(job, { status: 'processing', progress: 0 });
   } else {
-    args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s', '--download-sections', section, '--force-keyframes-at-cuts', '--recode-video', 'mp4', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 2', '--postprocessor-args', 'VideoConvertor+ffmpeg_o:-threads 2', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', 'bestvideo*+bestaudio/best', '--output', template, '--windows-filenames', '--trim-filenames', '140', '--socket-timeout', '20'];
+    args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s', '--download-sections', section, '--force-keyframes-at-cuts', '--recode-video', 'mp4', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 2', '--postprocessor-args', 'VideoConvertor+ffmpeg_o:-threads 2', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', 'bestvideo*+bestaudio/best', '--output', template, '--windows-filenames', '--trim-filenames', '140', '--socket-timeout', '20'];
     if (ffmpegPath && path.isAbsolute(ffmpegPath)) args.push('--ffmpeg-location', ffmpegPath);
     args.push(job.url);
     updateClipJob(job, { status: 'downloading', progress: 0 });
@@ -650,9 +670,9 @@ function mediaToolProgress(line, job) {
     updateMediaToolJob(job, { status: 'processing', progress: Math.max(job.progress, 65) });
     return;
   }
-  if (line.startsWith('download:')) {
-    const percent = Number.parseFloat((line.slice('download:'.length).split('|')[0] || '').replace('%', '').trim());
-    updateMediaToolJob(job, { status: 'downloading', progress: Number.isFinite(percent) ? Math.min(65, Math.max(0, percent * 0.65)) : job.progress });
+  const downloadProgress = readYtDlpProgress(line);
+  if (downloadProgress) {
+    updateMediaToolJob(job, { status: 'downloading', progress: Math.min(65, Math.max(0, downloadProgress.progress * 0.65)) });
     return;
   }
   const match = line.match(/^out_time_(?:us|ms)=(\d+)$/);
@@ -713,7 +733,7 @@ async function runMediaTool(job, ytdlpPath, ffmpegPath) {
     } else {
       const sourceTemplate = path.join(workDir, 'source.%(ext)s');
       const sourceFormat = job.operation === 'audio' ? 'bestaudio/best' : 'bestvideo*+bestaudio/best';
-      const downloadArgs = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 2', '--format', sourceFormat, '--output', sourceTemplate, '--windows-filenames', '--socket-timeout', '20'];
+      const downloadArgs = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 2', '--format', sourceFormat, '--output', sourceTemplate, '--windows-filenames', '--socket-timeout', '20'];
       if (path.isAbsolute(ffmpegPath)) downloadArgs.push('--ffmpeg-location', ffmpegPath);
       downloadArgs.push(job.url);
       updateMediaToolJob(job, { status: 'downloading', progress: 0 });
