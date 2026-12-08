@@ -43,6 +43,8 @@ jobs:
       - name: Install project dependencies
         run: npm install --no-audit --no-fund
       - name: Build native packages
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: npm run make:desktop
       - name: Install Inno Setup
         if: runner.os == 'Windows'
@@ -97,4 +99,4 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --title "Xovra $version" \
-            --notes "Xovra 1.0.1 fixes long-download handling, preserves compatible source formats instead of needlessly re-encoding every video, and caps FFmpeg thread use for media conversions and clips. Download progress continues to report on long transfers, and page titles are smaller across desktop and mobile. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."
+            --notes "Xovra 1.0.2 fixes long-download handling, avoids unnecessary full-video re-encoding, caps FFmpeg worker threads, and reduces page title sizes across desktop and mobile. Release builds now authenticate yt-dlp release lookups with the read-only Actions token to avoid API throttling. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."

@@ -62,8 +62,11 @@ async function installYtDlp({ platform = process.platform, arch = process.arch, 
   const assetName = platformAssets[platform]?.[arch];
   if (!assetName) throw new Error(`No yt-dlp release is listed for ${platform}/${arch}.`);
 
+  const releaseHeaders = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'Xovra-local-engine-setup' };
+  const githubToken = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (githubToken) releaseHeaders.Authorization = `Bearer ${githubToken}`;
   const releaseResponse = await fetch('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest', {
-    headers: { 'Accept': 'application/vnd.github+json', 'User-Agent': 'Xovra-local-engine-setup' },
+    headers: releaseHeaders,
     signal: AbortSignal.timeout(30000)
   });
   if (!releaseResponse.ok) throw new Error(`GitHub release lookup failed (${releaseResponse.status}).`);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 — Stable cross-platform patch
+
+- Includes the long-download, progress, FFmpeg resource, and typography fixes from 1.0.1.
+- Release builds use the read-only Actions token for the public yt-dlp release lookup to avoid GitHub API rate limits.
+
+
 ## 1.0.1 — Large download and resource fixes
 
 - Long-running yt-dlp jobs no longer fail when cumulative progress output exceeds the diagnostic buffer limit.
