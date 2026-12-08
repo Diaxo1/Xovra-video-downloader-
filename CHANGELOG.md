@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1 — Large download and resource fixes
+
+- Long-running yt-dlp jobs no longer fail when cumulative progress output exceeds the diagnostic buffer limit.
+- Video downloads prefer MP4 when available and keep the source format otherwise, avoiding unnecessary full-video re-encoding.
+- FFmpeg thread and filter-worker counts are bounded for merge, clip, GIF, and conversion tasks.
+- Download jobs enter a visible starting state immediately and report worker errors as failed jobs instead of leaving them queued.
+- Reduced page titles further across desktop and mobile.
+
+
 ## 1.0.0 — Stable desktop release
 
 - Fixed live download progress parsing for both Xovra-formatted and standard yt-dlp output, including speed, ETA, and byte-count fallbacks.

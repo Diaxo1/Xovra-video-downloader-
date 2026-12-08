@@ -287,7 +287,7 @@ function addFormatResult(media, index) {
     note.textContent = choices.length === 0
       ? (mode === 'video' ? 'No downloadable video formats were found. Try Audio or another link.' : 'No downloadable audio formats were found for this link.')
       : mode === 'video'
-        ? `${availableCount} video formats · ${qualityChoices.length} quality choices · saved as MP4.`
+        ? `${availableCount} video formats · ${qualityChoices.length} quality choices · MP4 when available; otherwise source format.`
         : `${availableCount} audio formats · ${qualityChoices.length} quality choices.`;
     download.disabled = choices.length === 0;
     fieldTitle.textContent = mode === 'video' ? 'Video quality' : 'Audio quality';

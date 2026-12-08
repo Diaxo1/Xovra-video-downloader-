@@ -3,7 +3,7 @@
   "productName": "Xovra",
   "description": "A local-first media workspace for links, clips, and conversions.",
   "author": "Xovra",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "main": "desktop.mjs",
