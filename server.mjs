@@ -418,8 +418,9 @@ function readYtDlpProgress(rawLine) {
   const templateAt = line.indexOf('download:');
   const templateLine = templateAt >= 0 ? line.slice(templateAt + 'download:'.length).trim() : '';
   const parts = templateLine ? templateLine.split('|') : [];
-  const percentMatch = line.match(/(?:^|\s)(\d{1,3}(?:\.\d+)?)\s*%/);
-  let percent = percentMatch ? Number(percentMatch[1]) : Number.NaN;
+  const percentMatch = line.match(/(?:^|\s|:)(\d{1,3}(?:\.\d+)?)\s*%/);
+  const templatePercentMatch = parts[0]?.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+  let percent = percentMatch ? Number(percentMatch[1]) : templatePercentMatch ? Number(templatePercentMatch[1]) : Number.NaN;
   if (!Number.isFinite(percent) && parts.length >= 6) {
     const downloaded = Number(parts[3]);
     const total = Number(parts[4]) || Number(parts[5]);

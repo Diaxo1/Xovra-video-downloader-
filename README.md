@@ -8,7 +8,7 @@ This source is published for inspection only; Xovra is not an open-source projec
 
 ## Download
 
-Download the latest desktop version (currently 1.0.2) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
+Download the latest desktop version (currently 1.0.3) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
 
 - **Windows x64:** use the latest `Xovra-<version>-Setup.exe` branded installer or the matching `.msi` package.
 - **Linux x64:** use `.deb` for Debian or Ubuntu, or `.rpm` for Fedora and other RPM-based distributions.

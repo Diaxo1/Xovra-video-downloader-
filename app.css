@@ -944,9 +944,9 @@ html[data-theme="dark"] .recent-section { background: linear-gradient(145deg, #2
 
 
 /* Final type scale: keep page titles clear without letting them dominate. */
-.page-view h1 { font-size: clamp(38px, 3.8vw, 46px); line-height: 1.05; letter-spacing: -2.2px; }
-.page-view.secondary-view h1 { margin-bottom: 14px; font-size: 30px; line-height: 1.12; letter-spacing: -.8px; }
+.page-view h1 { font-size: clamp(32px, 3vw, 38px); line-height: 1.08; letter-spacing: -1.6px; }
+.page-view.secondary-view h1 { margin-bottom: 12px; font-size: 26px; line-height: 1.15; letter-spacing: -.5px; }
 @media (max-width: 760px) {
-  .page-view h1 { font-size: clamp(34px, 8vw, 40px); line-height: 1.06; letter-spacing: -1.8px; }
-  .page-view.secondary-view h1 { margin-bottom: 10px; font-size: clamp(26px, 6.8vw, 32px); line-height: 1.1; letter-spacing: -1.1px; }
+  .page-view h1 { font-size: clamp(30px, 7vw, 36px); line-height: 1.08; letter-spacing: -1.3px; }
+  .page-view.secondary-view h1 { margin-bottom: 10px; font-size: clamp(23px, 5.8vw, 27px); line-height: 1.12; letter-spacing: -.5px; }
 }

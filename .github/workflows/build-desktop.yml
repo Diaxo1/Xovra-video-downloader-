@@ -99,4 +99,4 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --title "Xovra $version" \
-            --notes "Xovra 1.0.2 fixes long-download handling, avoids unnecessary full-video re-encoding, caps FFmpeg worker threads, and reduces page title sizes across desktop and mobile. Release builds now authenticate yt-dlp release lookups with the read-only Actions token to avoid API throttling. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."
+            --notes "Xovra 1.0.3 fixes the download progress percentage parser and further reduces page heading sizes across desktop and mobile. It also includes the long-download and FFmpeg resource safeguards from 1.0.2. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."
