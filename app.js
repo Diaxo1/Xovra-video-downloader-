@@ -215,9 +215,10 @@ function formatLabel(format) {
   return parts.join(' · ');
 }
 
-function groupedFormats(formats, mode) {
+function groupedFormats(formats, mode, outputFormat = 'source') {
   const groups = new Map();
   for (const format of formats) {
+    if (mode === 'video' && ['mp4', 'webm'].includes(outputFormat) && format.ext !== outputFormat) continue;
     let key;
     if (mode === 'video') {
       key = format.height
@@ -264,9 +265,11 @@ function addFormatResult(media, index) {
   const formatLabelEl = document.createElement('label'); formatLabelEl.className = 'format-choice';
   const fieldTitle = document.createElement('span'); fieldTitle.textContent = 'Format';
   const select = document.createElement('select'); select.className = 'format-select'; select.setAttribute('aria-label', 'Available media format');
-  const output = document.createElement('select'); output.className = 'audio-output'; output.setAttribute('aria-label', 'Audio output type');
-  for (const [value, label] of [['source', 'Original audio'], ['mp3', 'MP3'], ['m4a', 'M4A'], ['opus', 'Opus'], ['wav', 'WAV'], ['flac', 'FLAC']]) { const opt = document.createElement('option'); opt.value = value; opt.textContent = label; output.append(opt); }
-  formatLabelEl.append(fieldTitle, select); controls.append(modeGroup, formatLabelEl, output);
+  const outputLabelEl = document.createElement('label'); outputLabelEl.className = 'format-choice output-choice';
+  const outputTitle = document.createElement('span'); outputTitle.textContent = 'Save as';
+  const output = document.createElement('select'); output.className = 'audio-output'; output.setAttribute('aria-label', 'Video output format');
+  outputLabelEl.append(outputTitle, output);
+  formatLabelEl.append(fieldTitle, select); controls.append(modeGroup, formatLabelEl, outputLabelEl);
   const download = document.createElement('button'); download.type = 'button'; download.className = 'download-action'; download.textContent = 'Download';
 
   const note = document.createElement('p'); note.className = 'format-note';
@@ -274,9 +277,21 @@ function addFormatResult(media, index) {
   card.append(controls, note, download, status);
 
   let mode = media.videoFormatCount === 0 && media.audioFormatCount > 0 ? 'audio' : 'video';
+  let outputMode = '';
   const populate = () => {
+    if (outputMode !== mode) {
+      output.replaceChildren();
+      const outputOptions = mode === 'video'
+        ? [['mp4', 'MP4'], ['webm', 'WebM']]
+        : [['source', 'Original audio'], ['mp3', 'MP3'], ['m4a', 'M4A'], ['opus', 'Opus'], ['wav', 'WAV'], ['flac', 'FLAC']];
+      for (const [value, label] of outputOptions) { const opt = document.createElement('option'); opt.value = value; opt.textContent = label; output.append(opt); }
+      output.value = mode === 'video' ? 'mp4' : 'source';
+      outputTitle.textContent = mode === 'video' ? 'Save as' : 'Audio output';
+      output.setAttribute('aria-label', mode === 'video' ? 'Video output format' : 'Audio output format');
+      outputMode = mode;
+    }
     const choices = media.formats.filter(format => mode === 'video' ? format.hasVideo : format.hasAudio);
-    const qualityChoices = groupedFormats(choices, mode);
+    const qualityChoices = groupedFormats(choices, mode, mode === 'video' ? output.value : 'source');
     select.replaceChildren();
     const best = document.createElement('option'); best.value = 'best'; best.textContent = mode === 'video' ? 'Best available video + audio' : 'Best available audio'; best.disabled = choices.length === 0; select.append(best);
     select.disabled = choices.length === 0;
@@ -286,21 +301,23 @@ function addFormatResult(media, index) {
     const availableCount = mode === 'video' ? (media.videoFormatCount ?? choices.length) : (media.audioFormatCount ?? choices.length);
     note.textContent = choices.length === 0
       ? (mode === 'video' ? 'No downloadable video formats were found. Try Audio or another link.' : 'No downloadable audio formats were found for this link.')
+      : mode === 'video' && qualityChoices.length === 0
+        ? `This source does not offer ${output.value.toUpperCase()} video. Choose ${output.value === 'mp4' ? 'WebM' : 'MP4'} or another quality.`
       : mode === 'video'
-        ? `${availableCount} video formats · ${qualityChoices.length} quality choices · MP4 when available; otherwise source format.`
+        ? `${qualityChoices.length} ${output.value.toUpperCase()} quality choices · saved in the selected container without re-encoding.`
         : `${availableCount} audio formats · ${qualityChoices.length} quality choices.`;
-    download.disabled = choices.length === 0;
+    download.disabled = choices.length === 0 || (mode === 'video' && qualityChoices.length === 0);
     fieldTitle.textContent = mode === 'video' ? 'Video quality' : 'Audio quality';
-    output.hidden = mode !== 'audio';
     video.classList.toggle('active', mode === 'video'); video.setAttribute('aria-pressed', String(mode === 'video'));
     audio.classList.toggle('active', mode === 'audio'); audio.setAttribute('aria-pressed', String(mode === 'audio'));
   };
   video.addEventListener('click', () => { mode = 'video'; populate(); });
   audio.addEventListener('click', () => { mode = 'audio'; populate(); });
+  output.addEventListener('change', populate);
   download.addEventListener('click', async () => {
     download.disabled = true; download.textContent = 'Adding…'; status.hidden = true;
     try {
-      const result = await api('/downloads', { method: 'POST', body: JSON.stringify({ analysisId: media.analysisId, formatId: select.value, mode, outputFormat: mode === 'audio' && output.value !== 'source' ? output.value : undefined, title: media.title }) });
+      const result = await api('/downloads', { method: 'POST', body: JSON.stringify({ analysisId: media.analysisId, formatId: select.value, mode, outputFormat: output.value !== 'source' ? output.value : undefined, title: media.title }) });
       download.textContent = 'Added to queue'; status.textContent = 'Queued on this device.'; status.className = 'result-status success'; status.hidden = false;
       notify('Download added to your queue.'); void refreshJobs();
     } catch (error) {

@@ -177,10 +177,11 @@ function run(command, args, { timeout = 15_000, maxOutput = 1024 * 1024, onLine,
 
 function friendlyExtractorError(raw) {
   const text = String(raw || '').replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(-6).join(' ');
-  if (/unsupported url/i.test(text)) return 'This source is not supported by the installed extractor version.';
-  if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This media is private or requires access that Xovra does not provide.';
+  if (/unsupported url/i.test(text)) return 'This source is not supported by the installed extractor. Update the Xovra engine and try again.';
+  if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This video is private or sign-in restricted. Xovra can download only media the source makes accessible to your current session.';
   if (/no video formats|requested format is not available/i.test(text)) return 'No downloadable formats were returned for this link.';
-  if (/copyright|drm|protected/i.test(text)) return 'The source has restricted this media. Xovra does not bypass those protections.';
+  if (/copyright|drm|protected/i.test(text)) return 'The source restricts this media. Xovra does not bypass those protections.';
+  if (/could not write header|could not find tag for codec|codec .* not supported in container|not supported in the output container|muxer does not support/i.test(text)) return 'This source codec cannot be saved in the selected container without re-encoding. Choose the other container (MP4 or WebM) to keep the source quality.';
   if (/timed out|timeout/i.test(text)) return 'The source took too long to respond. Try again later.';
   return 'The source could not be analyzed. Check the link and try again.';
 }
@@ -451,12 +452,19 @@ function parseProgress(line, job) {
   else if (/merging|post-process|fixup|convert/i.test(line)) updateJob(job, { status: 'processing', statusText: 'Preparing file' });
 }
 function chooseFormat(analysis, id, mode, outputFormat) {
-  if (id === 'best') return mode === 'audio' ? 'bestaudio/best' : 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/bestvideo*+bestaudio/best';
+  if (id === 'best') {
+    if (mode === 'audio') return 'bestaudio/best';
+    if (outputFormat === 'webm') return 'bestvideo[ext=webm]+bestaudio[ext=webm]/best[ext=webm]';
+    return 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]';
+  }
   const format = analysis.formatIds.get(id);
   if (!format) throw fail(400, 'That format is no longer available. Analyze the link again.', 'format_missing');
   if (mode === 'audio' && !format.hasAudio) throw fail(400, 'Choose an audio format for audio-only downloads.', 'invalid_format');
   if (mode === 'video' && !format.hasVideo) throw fail(400, 'Choose a video format for video downloads.', 'invalid_format');
-  if (mode === 'video' && format.hasVideo && !format.hasAudio) return `${id}+bestaudio/best`;
+  if (mode === 'video' && format.hasVideo && !format.hasAudio) {
+    const audioExt = format.ext === 'webm' ? 'webm' : 'm4a';
+    return `${id}+bestaudio[ext=${audioExt}]/${id}+bestaudio/best`;
+  }
   if (mode === 'audio') return id;
   return id;
 }
@@ -470,12 +478,15 @@ async function createDownload(body) {
   if (!analysis || analysis.createdAt < Date.now() - 60 * 60 * 1000) throw fail(400, 'Analyze this link again before downloading.', 'analysis_expired');
   const mode = body.mode === 'audio' ? 'audio' : 'video';
   const outputFormat = typeof body.outputFormat === 'string' ? body.outputFormat.toLowerCase() : '';
-  if (outputFormat && !['mp3', 'm4a', 'opus', 'wav', 'flac'].includes(outputFormat)) throw fail(400, 'That audio output format is not supported.', 'invalid_output_format');
+  const allowedOutputFormats = mode === 'audio' ? ['mp3', 'm4a', 'opus', 'wav', 'flac', 'source'] : ['mp4', 'webm'];
+  if (outputFormat && !allowedOutputFormats.includes(outputFormat)) throw fail(400, 'That output format is not supported.', 'invalid_output_format');
+  const selectedOutputFormat = outputFormat === 'source' ? '' : outputFormat;
   const formatExpression = chooseFormat(analysis, String(body.formatId || 'best'), mode, outputFormat);
   const status = await engineStatus();
   if (activeClipId || activeMediaToolId) throw fail(429, 'Finish the current clip or media tool before starting a download.', 'engine_busy');
   if (!status.ytdlp.available) throw fail(503, 'yt-dlp is missing. Run npm run setup:engine and restart Xovra.', 'ytdlp_missing');
-  if (!status.ffmpeg.available && (outputFormat || formatExpression.includes('+'))) throw fail(503, 'FFmpeg is required to merge separate streams or convert audio. Install FFmpeg and restart Xovra.', 'ffmpeg_missing');
+  const needsFfmpeg = formatExpression.includes('+') || (mode === 'audio' && selectedOutputFormat) || (mode === 'video' && ['mp4', 'webm'].includes(selectedOutputFormat));
+  if (!status.ffmpeg.available && needsFfmpeg) throw fail(503, 'FFmpeg is required to merge or save this video in the selected container. Reinstall Xovra to restore FFmpeg, then restart it.', 'ffmpeg_missing');
   const pending = [...jobs.values()].filter(job => ['queued', 'downloading', 'processing'].includes(job.status)).length;
   if (pending >= MAX_QUEUE) throw fail(429, 'The download queue is full. Wait for a job to finish first.', 'queue_full');
   await mkdir(DOWNLOAD_DIR, { recursive: true });
@@ -483,7 +494,7 @@ async function createDownload(body) {
   const id = randomUUID();
   const job = {
     id, analysisId: body.analysisId, url: analysis.sourceUrl, title: typeof body.title === 'string' ? body.title.slice(0, 200) : 'Media download',
-    formatId: String(body.formatId || 'best'), mode, outputFormat: outputFormat || null,
+    formatId: String(body.formatId || 'best'), mode, outputFormat: selectedOutputFormat || null,
     status: 'queued', progress: 0, speed: null, eta: null, outputPath: null, error: null,
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
   };
@@ -514,6 +525,8 @@ async function runDownload({ job, formatExpression }) {
     if (job.mode === 'audio') {
       args.push('--extract-audio');
       if (job.outputFormat) args.push('--audio-format', job.outputFormat);
+    } else if (['mp4', 'webm'].includes(job.outputFormat)) {
+      args.push('--merge-output-format', job.outputFormat, '--remux-video', job.outputFormat);
     }
     args.push(job.url);
     const result = await run(binary.path, args, { timeout: DOWNLOAD_TIMEOUT, maxOutput: 2 * 1024 * 1024, onLine: line => parseProgress(line, job), onStart: child => activeProcesses.set(job.id, child) });
@@ -692,7 +705,7 @@ function mediaToolProgress(line, job) {
 
 function friendlyMediaToolError(raw) {
   const text = String(raw || '').replace(/\u001b\[[0-9;]*m/g, '');
-  if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This media is private or requires access that Xovra does not provide.';
+  if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This video is private or requires a sign-in that Xovra does not support. Try a link the source makes publicly accessible.';
   if (/unsupported url/i.test(text)) return 'This source is not supported by the installed extractor.';
   if (/ffmpeg.*not found|ffmpeg.*missing/i.test(text)) return 'FFmpeg is required for this tool. Install it, then restart Xovra.';
   if (/unknown encoder|encoder .* not found/i.test(text)) return 'This FFmpeg build does not include the encoder needed for that output format.';
