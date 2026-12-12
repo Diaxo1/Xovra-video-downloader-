@@ -1,6 +1,6 @@
 # Xovra — Video URL Downloader
 
-Xovra is a free, ad-free video URL downloader and media utility for Windows, Linux, and Android. Paste a supported public video or audio URL to check available formats and download it. On desktop, you can also clip videos, convert or compress files, and extract audio. Xovra has zero ads.
+Xovra is a free, ad-free video URL downloader and media utility for Windows, Linux, and Android. Paste a supported video or audio URL to check available formats and download it. On desktop, you can also clip videos, convert or compress files, and extract audio. Xovra has zero ads.
 
 ## Source availability
 
@@ -8,7 +8,7 @@ This source is published for inspection only; Xovra is not an open-source projec
 
 ## Download
 
-Download the latest desktop version (currently 1.0.4) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
+Download the latest desktop version (currently 1.0.5) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
 
 - **Windows x64:** use the latest `Xovra-<version>-Setup.exe` branded installer or the matching `.msi` package.
 - **Linux x64:** use `.deb` for Debian or Ubuntu, or `.rpm` for Fedora and other RPM-based distributions.
@@ -33,15 +33,15 @@ Xovra processes media on your computer. It does not send media files through an 
 ## Use Xovra
 
 1. Install and open Xovra.
-2. Paste a supported public media link in Analyzer, or select a file in Media tools.
-3. Choose a format or tool, then save the result.
+2. Paste a supported media link in Analyzer, or select a file in Media tools.
+3. Choose MP4 or WebM and a quality, or use a tool, then save the result.
 
-Available formats depend on the source and the media it provides. Xovra does not access private posts or bypass DRM or other access protections. Only download media you have permission to use.
+Available formats depend on the source. If a source requires your existing account sign-in, open Settings, choose the browser you are signed into, then analyze the link again. Xovra uses yt-dlp’s local browser-cookie support; it does not ask for your password or save cookie values. Close the browser if its cookie database is locked. Sign-in does not bypass DRM or grant permission to download; only save media you are allowed to use.
 
 ## Included desktop tools
 
 - Analyze a media link and choose among available video and audio formats.
-- Download supported media links, preferring MP4 where available and keeping other source formats without a full-video re-encode.
+- Download in the selected MP4 or WebM container without re-encoding; incompatible source codecs produce a clear message instead of silently switching to MKV.
 - Clip a section from a public video link or a file, or export a short loop as a GIF.
 - Compress or convert video to MP4, WebM, MOV, or MKV.
 - Extract audio as MP3, M4A, Opus, WAV, or FLAC.

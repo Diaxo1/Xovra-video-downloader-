@@ -99,4 +99,4 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --title "Xovra $version" \
-            --notes "Xovra 1.0.4 adds explicit MP4/WebM download output, avoids silently saving video as MKV, improves codec and access error messages, and reduces page headings further. It does not bypass private or sign-in restricted media. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."
+            --notes "Xovra 1.0.5 adds optional local browser sign-in for yt-dlp analysis and downloads, explicit MP4/WebM output, clearer access/codec errors, and smaller page headings. It reads the selected browser session locally, does not store passwords or cookie values, and does not bypass DRM or other protections. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."

@@ -12,6 +12,8 @@ let currentPage = 'analyzer';
 let sourceMode = 'auto';
 let manualSource = 'auto';
 let engineState = null;
+let loginBrowser = '';
+let loginBrowserReady = Promise.resolve();
 let toastTimer;
 let clipState = { url: '', source: 'link', media: null, start: 0, end: null, jobId: null, status: 'idle', progress: 0, error: null, analyzing: false, uploading: false, uploadProgress: 0, syncRangeFields: false };
 let clipPollTimer = null;
@@ -38,6 +40,13 @@ async function api(path, options = {}) {
   try { data = await response.json(); } catch { throw new Error('The local engine returned an unreadable response.'); }
   if (!response.ok) throw new Error(data.error || 'The local engine could not complete that request.');
   return data;
+}
+
+async function loadLoginBrowser() {
+  try {
+    const result = await api('/preferences');
+    loginBrowser = typeof result.cookiesBrowser === 'string' ? result.cookiesBrowser : '';
+  } catch { loginBrowser = ''; }
 }
 
 function sourceFromUrl(value) {
@@ -352,7 +361,8 @@ async function analyze() {
     for (let index = 0; index < urls.length; index++) {
       showMessage(urls.length === 1 ? 'Checking this link for available formats…' : `Analyzing link ${index + 1} of ${urls.length}…`, 'loading');
       try {
-        const response = await api('/analyze', { method: 'POST', body: JSON.stringify({ url: urls[index] }) });
+        await loginBrowserReady;
+        const response = await api('/analyze', { method: 'POST', body: JSON.stringify({ url: urls[index], cookiesBrowser: loginBrowser }) });
         results.push(response.media); saveMedia(response.media);
       } catch (error) { errors.push(`${urls[index]} — ${error.message}`); }
     }
@@ -614,7 +624,8 @@ async function analyzeClipLink(root, generation) {
   clipState.source = 'link'; clipState.url = url; clipState.media = null; clipState.jobId = null; clipState.status = 'idle'; clipState.progress = 0; clipState.error = null; clipState.analyzing = true;
   clipProgressUi(root);
   try {
-    const data = await api('/analyze', { method: 'POST', body: JSON.stringify({ url }) });
+    await loginBrowserReady;
+    const data = await api('/analyze', { method: 'POST', body: JSON.stringify({ url, cookiesBrowser: loginBrowser }) });
     if (generation !== clipGeneration) return;
     if (!data.media?.hasVideo) throw new Error('This link contains audio only. Add a video link to use the clipper.');
     if (!Number.isFinite(data.media?.duration) || data.media.duration <= 0) throw new Error('This link does not provide a video duration, so Xovra cannot set clip points for it.');
@@ -813,7 +824,8 @@ async function analyzeUrlToolLink(root) {
   urlToolState.source = 'link'; urlToolState.url = url; urlToolState.media = null; urlToolState.jobId = null; urlToolState.outputName = null; urlToolState.status = 'idle'; urlToolState.progress = 0; urlToolState.error = null; urlToolState.analyzing = true;
   updateMediaToolsUi(root);
   try {
-    const data = await api('/analyze', { method: 'POST', body: JSON.stringify({ url }) });
+    await loginBrowserReady;
+    const data = await api('/analyze', { method: 'POST', body: JSON.stringify({ url, cookiesBrowser: loginBrowser }) });
     if (generation !== urlToolGeneration) return;
     urlToolState.media = data.media;
   } catch (error) {
@@ -902,7 +914,7 @@ function showPage(page) {
   $$('.nav-item[data-page]').forEach(item => { const active = item.dataset.page === page; item.classList.toggle('active', active); if (active) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current'); });
   if (analyzer) return;
   const titles = { downloads: 'Downloads', tools: 'Media tools', history: 'Recent links', settings: 'Settings' };
-  const descriptions = { downloads: 'Active and completed downloads stay on this device.', tools: 'Clip, compress, convert or extract audio from a link or file.', history: 'Links and downloads are stored on this device.', settings: 'Manage your appearance and local engine.' };
+  const descriptions = { downloads: 'Active and completed downloads stay on this device.', tools: 'Clip, compress, convert or extract audio from a link or file.', history: 'Links and downloads are stored on this device.', settings: 'Manage appearance, source sign-in, and the local engine.' };
   $('#secondary-title').textContent = titles[page] || 'Xovra'; $('#secondary-copy').textContent = descriptions[page] || '';
   const content = $('#secondary-content'); content.replaceChildren();
   if (page === 'history') { renderHistory(content); if (readHistory().length) addButton(content, 'Clear history', clearHistory); }
@@ -915,6 +927,12 @@ function showPage(page) {
     for (const [value, label] of [['light', 'Light'], ['dark', 'Dark']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; theme.append(option); }
     theme.value = document.documentElement.dataset.theme; theme.addEventListener('change', () => setTheme(theme.value)); themeRow.append(themeInfo, theme); content.append(themeRow);
     const engineRow = document.createElement('div'); engineRow.className = 'setting-row'; const engineInfo = document.createElement('div'); const engineTitle = document.createElement('strong'); engineTitle.textContent = 'Local engine'; const engineDescription = document.createElement('span'); engineDescription.textContent = engineState?.ready ? (engineState.ffmpeg.available ? 'Connected · yt-dlp and FFmpeg ready' : 'Connected · FFmpeg not found') : 'Not connected'; engineInfo.append(engineTitle, engineDescription); engineRow.append(engineInfo); addButton(engineRow, engineState?.desktop ? 'Engine status' : 'Engine setup', openConnect); content.append(engineRow);
+    const signInRow = document.createElement('div'); signInRow.className = 'setting-row'; const signInInfo = document.createElement('div'); const signInTitle = document.createElement('strong'); signInTitle.textContent = 'Source sign-in'; const signInDescription = document.createElement('span'); signInDescription.textContent = 'First sign in to the source in your browser. Xovra’s local downloader can read that browser session; it never asks for your password or stores cookie values. Only download media you have permission to use.'; signInInfo.append(signInTitle, signInDescription); signInRow.append(signInInfo);
+    const signInSelect = document.createElement('select'); signInSelect.setAttribute('aria-label', 'Browser used for source sign-in');
+    for (const [value, label] of [['', 'Off · public links only'], ['chrome', 'Google Chrome'], ['edge', 'Microsoft Edge'], ['firefox', 'Firefox'], ['brave', 'Brave'], ['chromium', 'Chromium'], ['opera', 'Opera'], ['vivaldi', 'Vivaldi'], ['safari', 'Safari']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; signInSelect.append(option); }
+    signInSelect.value = loginBrowser; signInSelect.disabled = true; const signInStatus = document.createElement('span'); signInStatus.className = 'setting-status'; signInStatus.setAttribute('aria-live', 'polite'); signInInfo.append(signInStatus); signInRow.append(signInSelect); content.append(signInRow);
+    void loginBrowserReady.then(() => { if (signInSelect.isConnected) { signInSelect.value = loginBrowser; signInSelect.disabled = false; } });
+    signInSelect.addEventListener('change', async () => { const requestedBrowser = signInSelect.value; signInSelect.disabled = true; signInStatus.textContent = 'Saving locally…'; try { const saved = await api('/preferences', { method: 'POST', body: JSON.stringify({ cookiesBrowser: requestedBrowser }) }); loginBrowser = saved.cookiesBrowser || ''; signInStatus.textContent = loginBrowser ? 'Browser session selected. Analyze the link again to use it.' : 'Sign-in disabled.'; } catch (error) { signInSelect.value = loginBrowser; signInStatus.textContent = error.message; } finally { signInSelect.disabled = false; } });
     const historyRow = document.createElement('div'); historyRow.className = 'setting-row'; const historyInfo = document.createElement('div'); const historyTitle = document.createElement('strong'); historyTitle.textContent = 'Local history'; const historyDescription = document.createElement('span'); historyDescription.textContent = `${readHistory().length} saved links on this device.`; historyInfo.append(historyTitle, historyDescription); historyRow.append(historyInfo); addButton(historyRow, 'Clear history', clearHistory); content.append(historyRow);
     const updatesRow = document.createElement('div'); updatesRow.className = 'setting-row'; const updatesInfo = document.createElement('div'); const updatesTitle = document.createElement('strong'); updatesTitle.textContent = 'App updates'; const updatesDescription = document.createElement('span'); updatesDescription.textContent = engineState?.version ? `Current version ${engineState.version} · Updates install from GitHub Releases.` : 'Check GitHub Releases for the latest installer.'; updatesInfo.append(updatesTitle, updatesDescription); updatesRow.append(updatesInfo);
     const updateStatus = document.createElement('span'); updateStatus.className = 'setting-status'; updateStatus.setAttribute('aria-live', 'polite'); updatesInfo.append(updateStatus);
@@ -1038,5 +1056,5 @@ document.addEventListener('paste', event => { if (document.activeElement === inp
 try { const theme = localStorage.getItem('xovra-theme'); if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme; } catch {}
 if (document.documentElement.dataset.theme === 'dark') $('.theme-toggle').setAttribute('aria-label', 'Switch to light theme');
 $('meta[name="theme-color"]').content = document.documentElement.dataset.theme === 'dark' ? '#171a15' : '#f2f1e7';
-renderRecent(); void refreshEngineStatus(); void refreshJobs();
+renderRecent(); loginBrowserReady = loadLoginBrowser(); void refreshEngineStatus(); void refreshJobs();
 if (location.protocol !== 'file:') window.setInterval(() => { void refreshJobs(); }, 2500);

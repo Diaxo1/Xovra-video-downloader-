@@ -32,6 +32,15 @@ const rootDirs = {
 };
 const DATA_DIR = rootDirs[process.platform] || path.join(os.homedir(), '.xovra');
 const JOBS_FILE = path.join(DATA_DIR, 'jobs.json');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+const COOKIE_BROWSERS = new Set(['brave', 'chrome', 'chromium', 'edge', 'firefox', 'opera', 'safari', 'vivaldi', 'whale']);
+let settings = { cookiesBrowser: '' };
+if (existsSync(SETTINGS_FILE)) {
+  try {
+    const storedSettings = JSON.parse(readFileSync(SETTINGS_FILE, 'utf8'));
+    if (typeof storedSettings.cookiesBrowser === 'string' && COOKIE_BROWSERS.has(storedSettings.cookiesBrowser)) settings.cookiesBrowser = storedSettings.cookiesBrowser;
+  } catch {}
+}
 const DOWNLOAD_DIR = path.resolve(process.env.XOVRA_DOWNLOAD_DIR || path.join(os.homedir(), 'Downloads', 'Xovra'));
 const CLIP_DIR = path.join(DOWNLOAD_DIR, 'Clips');
 const TOOL_OUTPUT_DIR = path.join(DOWNLOAD_DIR, 'Tools');
@@ -69,6 +78,20 @@ function fail(status, message, code = 'request_failed') {
   error.status = status;
   error.code = code;
   return error;
+}
+
+function normalizeCookiesBrowser(value) {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  const browser = value.trim().toLowerCase();
+  if (!COOKIE_BROWSERS.has(browser)) throw fail(400, 'Choose a supported browser for sign-in.', 'invalid_cookies_browser');
+  return browser;
+}
+
+async function saveSettings() {
+  await mkdir(DATA_DIR, { recursive: true });
+  const temporaryFile = `${SETTINGS_FILE}.tmp`;
+  await writeFile(temporaryFile, JSON.stringify(settings, null, 2), { mode: 0o600 });
+  await rename(temporaryFile, SETTINGS_FILE);
 }
 
 function isPublicIPv4(address) {
@@ -177,6 +200,7 @@ function run(command, args, { timeout = 15_000, maxOutput = 1024 * 1024, onLine,
 
 function friendlyExtractorError(raw) {
   const text = String(raw || '').replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(-6).join(' ');
+  if (/could not copy.*cookie|cookie database|failed to decrypt.*cookie|could not find.*browser/i.test(text)) return 'Xovra could not read that browser’s sign-in. Close the browser completely and try again, or choose another browser in Settings.';
   if (/unsupported url/i.test(text)) return 'This source is not supported by the installed extractor. Update the Xovra engine and try again.';
   if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This video is private or sign-in restricted. Xovra can download only media the source makes accessible to your current session.';
   if (/no video formats|requested format is not available/i.test(text)) return 'No downloadable formats were returned for this link.';
@@ -263,7 +287,7 @@ function publicThumbnail(info) {
   return null;
 }
 
-function normalizeInfo(info, sourceUrl) {
+function normalizeInfo(info, sourceUrl, cookiesBrowser = '') {
   if (!info || typeof info !== 'object') throw fail(502, 'The extractor returned no media information.', 'invalid_engine_response');
   const formats = (Array.isArray(info.formats) ? info.formats : []).map(normalizeFormat).filter(item => item && (item.hasVideo || item.hasAudio));
   if (!formats.length) throw fail(422, 'The source did not provide any downloadable formats.', 'no_formats');
@@ -275,7 +299,7 @@ function normalizeInfo(info, sourceUrl) {
     }
   }
   const analysisId = randomUUID();
-  analyses.set(analysisId, { sourceUrl, duration: Number.isFinite(info.duration) ? info.duration : null, title: typeof info.title === 'string' ? info.title.slice(0, 400) : 'Media link', formatIds: new Map(formats.map(format => [format.id, format])), createdAt: Date.now() });
+  analyses.set(analysisId, { sourceUrl, cookiesBrowser, duration: Number.isFinite(info.duration) ? info.duration : null, title: typeof info.title === 'string' ? info.title.slice(0, 400) : 'Media link', formatIds: new Map(formats.map(format => [format.id, format])), createdAt: Date.now() });
   while (analyses.size > 50) analyses.delete(analyses.keys().next().value);
   return {
     analysisId,
@@ -296,17 +320,20 @@ function normalizeInfo(info, sourceUrl) {
   };
 }
 
-async function analyzeUrl(raw) {
+async function analyzeUrl(raw, cookiesBrowser = '') {
   const url = await validateMediaUrl(raw);
   const binary = await findBinary('yt-dlp', ['--version']);
   if (!binary) throw fail(503, 'yt-dlp is not installed. Run npm run setup:engine, then restart Xovra.', 'ytdlp_missing');
   if (activeAnalyses >= MAX_ANALYSES) throw fail(429, 'Xovra is already analyzing several links. Try again in a moment.', 'analysis_busy');
   activeAnalyses++;
   try {
-    const result = await run(binary.path, ['--ignore-config', '--no-playlist', '--no-warnings', '--skip-download', '--dump-single-json', '--socket-timeout', '20', url], { timeout: ANALYSIS_TIMEOUT, maxOutput: 16 * 1024 * 1024 });
+    const args = ['--ignore-config', '--no-playlist', '--no-warnings', '--skip-download', '--dump-single-json', '--socket-timeout', '20'];
+    if (cookiesBrowser) args.push('--cookies-from-browser', cookiesBrowser);
+    args.push(url);
+    const result = await run(binary.path, args, { timeout: ANALYSIS_TIMEOUT, maxOutput: 16 * 1024 * 1024 });
     let info;
     try { info = JSON.parse(result.stdout.trim()); } catch { throw fail(502, 'The extractor returned unreadable media information.', 'invalid_engine_response'); }
-    return normalizeInfo(info, url);
+    return normalizeInfo(info, url, cookiesBrowser);
   } finally { activeAnalyses--; }
 }
 
@@ -494,7 +521,7 @@ async function createDownload(body) {
   const id = randomUUID();
   const job = {
     id, analysisId: body.analysisId, url: analysis.sourceUrl, title: typeof body.title === 'string' ? body.title.slice(0, 200) : 'Media download',
-    formatId: String(body.formatId || 'best'), mode, outputFormat: selectedOutputFormat || null,
+    formatId: String(body.formatId || 'best'), mode, outputFormat: selectedOutputFormat || null, cookiesBrowser: analysis.cookiesBrowser || '',
     status: 'queued', progress: 0, speed: null, eta: null, outputPath: null, error: null,
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
   };
@@ -528,6 +555,7 @@ async function runDownload({ job, formatExpression }) {
     } else if (['mp4', 'webm'].includes(job.outputFormat)) {
       args.push('--merge-output-format', job.outputFormat, '--remux-video', job.outputFormat);
     }
+    if (job.cookiesBrowser) args.push('--cookies-from-browser', job.cookiesBrowser);
     args.push(job.url);
     const result = await run(binary.path, args, { timeout: DOWNLOAD_TIMEOUT, maxOutput: 2 * 1024 * 1024, onLine: line => parseProgress(line, job), onStart: child => activeProcesses.set(job.id, child) });
     if (job.status === 'cancelled') return;
@@ -572,7 +600,8 @@ function clipProgress(line, job) {
 
 function friendlyClipError(raw) {
   const text = String(raw || '').replace(/\u001b\[[0-9;]*m/g, '');
-  if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This video is private or requires access that Xovra does not provide.';
+  if (/could not copy.*cookie|cookie database|failed to decrypt.*cookie|could not find.*browser/i.test(text)) return 'Xovra could not read that browser’s sign-in. Close the browser completely and try again, or choose another browser in Settings.';
+  if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This video is private or needs a sign-in Xovra could not use. Check Settings or try a link the source makes publicly accessible.';
   if (/unsupported url/i.test(text)) return 'This video source is not supported by the installed extractor.';
   if (/requested format is not available|no video formats/i.test(text)) return 'The source did not provide a video format that Xovra can clip.';
   if (/ffmpeg.*not found|ffmpeg.*missing/i.test(text)) return 'FFmpeg is required to cut the video. Install it, then restart Xovra.';
@@ -609,6 +638,7 @@ async function runClip(job, binaryPath, ffmpegPath) {
   } else {
     args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s', '--download-sections', section, '--force-keyframes-at-cuts', '--recode-video', 'mp4', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 1 -filter_threads 1', '--postprocessor-args', 'VideoConvertor+ffmpeg_o:-threads 1 -filter_threads 1 -filter_complex_threads 1 -preset ultrafast', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', 'bestvideo*+bestaudio/best', '--output', template, '--windows-filenames', '--trim-filenames', '140', '--socket-timeout', '20'];
     if (ffmpegPath && path.isAbsolute(ffmpegPath)) args.push('--ffmpeg-location', ffmpegPath);
+    if (job.cookiesBrowser) args.push('--cookies-from-browser', job.cookiesBrowser);
     args.push(job.url);
     updateClipJob(job, { status: 'downloading', progress: 0 });
   }
@@ -664,7 +694,7 @@ async function createClip(body) {
   await mkdir(CLIP_DIR, { recursive: true });
   if (activeClipId || activeMediaToolId || hasPendingDownloadWork()) throw fail(429, 'Finish the current download or media tool before starting a clip.', 'engine_busy');
   const id = randomUUID();
-  const job = { id, outputFormat, status: 'queued', progress: 0, fileName: localMedia?.title || analysis.title, outputName: null, outputPath: null, url: analysis?.sourceUrl || null, localMediaId, inputPath: localMedia?.filePath || null, start, end, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  const job = { id, outputFormat, cookiesBrowser: analysis?.cookiesBrowser || '', status: 'queued', progress: 0, fileName: localMedia?.title || analysis.title, outputName: null, outputPath: null, url: analysis?.sourceUrl || null, localMediaId, inputPath: localMedia?.filePath || null, start, end, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
   activeClipId = id;
   clipJobs.set(id, job);
   void runClip(job, binary?.path || null, ffmpeg.path);
@@ -705,7 +735,8 @@ function mediaToolProgress(line, job) {
 
 function friendlyMediaToolError(raw) {
   const text = String(raw || '').replace(/\u001b\[[0-9;]*m/g, '');
-  if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This video is private or requires a sign-in that Xovra does not support. Try a link the source makes publicly accessible.';
+  if (/could not copy.*cookie|cookie database|failed to decrypt.*cookie|could not find.*browser/i.test(text)) return 'Xovra could not read that browser’s sign-in. Close the browser completely and try again, or choose another browser in Settings.';
+  if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This video is private or needs a sign-in Xovra could not use. Check Settings or try a link the source makes publicly accessible.';
   if (/unsupported url/i.test(text)) return 'This source is not supported by the installed extractor.';
   if (/ffmpeg.*not found|ffmpeg.*missing/i.test(text)) return 'FFmpeg is required for this tool. Install it, then restart Xovra.';
   if (/unknown encoder|encoder .* not found/i.test(text)) return 'This FFmpeg build does not include the encoder needed for that output format.';
@@ -756,6 +787,7 @@ async function runMediaTool(job, ytdlpPath, ffmpegPath) {
       const sourceFormat = job.operation === 'audio' ? 'bestaudio/best' : 'bestvideo*+bestaudio/best';
       const downloadArgs = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 1 -filter_threads 1', '--format', sourceFormat, '--output', sourceTemplate, '--windows-filenames', '--socket-timeout', '20'];
       if (path.isAbsolute(ffmpegPath)) downloadArgs.push('--ffmpeg-location', ffmpegPath);
+      if (job.cookiesBrowser) downloadArgs.push('--cookies-from-browser', job.cookiesBrowser);
       downloadArgs.push(job.url);
       updateMediaToolJob(job, { status: 'downloading', progress: 0 });
       const downloadResult = await run(ytdlpPath, downloadArgs, { timeout: DOWNLOAD_TIMEOUT, maxOutput: 2 * 1024 * 1024, onLine: line => mediaToolProgress(line, job), onStart: child => activeProcesses.set(job.id, child), failureFormatter: friendlyMediaToolError });
@@ -811,7 +843,7 @@ async function createMediaToolJob(body) {
   await Promise.all([mkdir(TOOL_OUTPUT_DIR, { recursive: true }), mkdir(TOOL_WORK_DIR, { recursive: true })]);
   if (activeMediaToolId || activeClipId || hasPendingDownloadWork()) throw fail(429, 'Finish the current download or clip before starting a media tool.', 'engine_busy');
   const id = randomUUID();
-  const job = { id, operation, outputFormat, quality, title: localMedia?.title || analysis.title, url: analysis?.sourceUrl || null, duration: localMedia?.duration ?? analysis?.duration ?? null, localMediaId, status: 'queued', progress: 0, inputPath: localMedia?.filePath || null, outputPath: null, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  const job = { id, operation, outputFormat, quality, cookiesBrowser: analysis?.cookiesBrowser || '', title: localMedia?.title || analysis.title, url: analysis?.sourceUrl || null, duration: localMedia?.duration ?? analysis?.duration ?? null, localMediaId, status: 'queued', progress: 0, inputPath: localMedia?.filePath || null, outputPath: null, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
   activeMediaToolId = id;
   mediaToolJobs.set(id, job);
   void runMediaTool(job, binary?.path || null, ffmpeg.path);
@@ -879,11 +911,19 @@ async function handleApi(req, res, pathname) {
   if (!localRequest(req)) return json(res, 403, { error: 'This local engine only accepts requests from Xovra.', code: 'origin_rejected' });
   if (req.method === 'GET' && pathname === '/api/status') return json(res, 200, await engineStatus());
   if (req.method === 'GET' && pathname === '/api/update') return json(res, 200, await getAppUpdateInfo(new URL(req.url, 'http://127.0.0.1').searchParams.get('refresh') === '1'));
+  if (req.method === 'GET' && pathname === '/api/preferences') return json(res, 200, { cookiesBrowser: settings.cookiesBrowser });
+  if (req.method === 'POST' && pathname === '/api/preferences') {
+    const body = await readJson(req);
+    settings = { ...settings, cookiesBrowser: normalizeCookiesBrowser(body.cookiesBrowser) };
+    await saveSettings();
+    return json(res, 200, { cookiesBrowser: settings.cookiesBrowser });
+  }
   if (req.method === 'GET' && pathname === '/api/jobs') return json(res, 200, { jobs: [...jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100) });
   if (req.method === 'POST' && pathname === '/api/media/upload') return json(res, 201, await receiveMediaUpload(req));
   if (req.method === 'POST' && pathname === '/api/analyze') {
     const body = await readJson(req);
-    const media = await analyzeUrl(body.url);
+    const cookiesBrowser = normalizeCookiesBrowser(body.cookiesBrowser);
+    const media = await analyzeUrl(body.url, cookiesBrowser);
     return json(res, 200, { media });
   }
   if (req.method === 'POST' && pathname === '/api/tools/clip') {
