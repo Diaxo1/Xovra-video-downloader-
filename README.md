@@ -8,7 +8,7 @@ This source is published for inspection only; Xovra is not an open-source projec
 
 ## Download
 
-Download the latest desktop version (currently 1.0.6) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
+Download the latest desktop version (currently 1.0.7) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
 
 - **Windows x64:** use the latest `Xovra-<version>-Setup.exe` branded installer or the matching `.msi` package.
 - **Linux x64:** use `.deb` for Debian or Ubuntu, or `.rpm` for Fedora and other RPM-based distributions.
@@ -36,7 +36,7 @@ Xovra processes media on your computer. It does not send media files through an 
 2. Paste a supported media link in Analyzer, or select a file in Media tools.
 3. Choose MP4 or WebM and a quality, or use a tool, then save the result.
 
-Available formats depend on the source. If YouTube requires your account, open Settings → YouTube sign-in, sign in through your regular browser, choose that browser in Xovra, and select **Check sign-in**. Xovra checks that the browser session is readable and contains YouTube sign-in cookies, then deletes its temporary check file; it never asks for your password. If the browser cookie database is locked, fully close that browser and keep it closed while analyzing or downloading. Sign-in does not bypass DRM or grant permission to download; only save media you are allowed to use.
+Available formats depend on the source. If YouTube requires your account, open Settings → YouTube sign-in, sign in through your regular browser, choose that browser in Xovra, and select **Check sign-in**. If Windows blocks Xovra from reading Brave's encrypted cookies, import a Netscape-format cookies file exported from YouTube. Xovra keeps only YouTube-domain cookies in memory while it is open, verifies whether YouTube recognizes the session, and removes its temporary file after each request. Reimport after restarting Xovra. A cookie file grants access to your account: never share it or upload it. Xovra never asks for your password. Sign-in does not bypass DRM or grant permission to download; only save media you are allowed to use.
 
 ## Included desktop tools
 

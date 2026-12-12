@@ -927,7 +927,7 @@ function showPage(page) {
     for (const [value, label] of [['light', 'Light'], ['dark', 'Dark']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; theme.append(option); }
     theme.value = document.documentElement.dataset.theme; theme.addEventListener('change', () => setTheme(theme.value)); themeRow.append(themeInfo, theme); content.append(themeRow);
     const engineRow = document.createElement('div'); engineRow.className = 'setting-row'; const engineInfo = document.createElement('div'); const engineTitle = document.createElement('strong'); engineTitle.textContent = 'Local engine'; const engineDescription = document.createElement('span'); engineDescription.textContent = engineState?.ready ? (engineState.ffmpeg.available ? 'Connected · yt-dlp and FFmpeg ready' : 'Connected · FFmpeg not found') : 'Not connected'; engineInfo.append(engineTitle, engineDescription); engineRow.append(engineInfo); addButton(engineRow, engineState?.desktop ? 'Engine status' : 'Engine setup', openConnect); content.append(engineRow);
-    const signInRow = document.createElement('div'); signInRow.className = 'setting-row source-auth-row'; const signInInfo = document.createElement('div'); const signInTitle = document.createElement('strong'); signInTitle.textContent = 'YouTube sign-in'; const signInDescription = document.createElement('span'); signInDescription.textContent = 'Sign in with your usual browser. Xovra checks whether the session is readable and removes its temporary check file; it never asks for your password.'; signInInfo.append(signInTitle, signInDescription); signInRow.append(signInInfo);
+    const signInRow = document.createElement('div'); signInRow.className = 'setting-row source-auth-row'; const signInInfo = document.createElement('div'); const signInTitle = document.createElement('strong'); signInTitle.textContent = 'YouTube sign-in'; const signInDescription = document.createElement('span'); signInDescription.textContent = 'Check your browser session, or import a YouTube-only Netscape cookies.txt if Brave blocks cookie reading. Cookie files can grant account access, so never share them. Imported cookies stay in memory until Xovra closes.'; signInInfo.append(signInTitle, signInDescription); signInRow.append(signInInfo);
     const signInSelect = document.createElement('select'); signInSelect.setAttribute('aria-label', 'Browser used for source sign-in');
     for (const [value, label] of [['', 'Off · public links only'], ['chrome', 'Google Chrome'], ['edge', 'Microsoft Edge'], ['firefox', 'Firefox'], ['brave', 'Brave'], ['chromium', 'Chromium'], ['opera', 'Opera'], ['vivaldi', 'Vivaldi'], ['safari', 'Safari']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; signInSelect.append(option); }
     signInSelect.value = loginBrowser; signInSelect.disabled = true; const signInStatus = document.createElement('span'); signInStatus.className = 'setting-status'; signInStatus.setAttribute('aria-live', 'polite'); signInStatus.textContent = 'Choose the browser where you signed into YouTube, then check the session.'; signInInfo.append(signInStatus); signInRow.append(signInSelect); content.append(signInRow);
@@ -956,6 +956,38 @@ function showPage(page) {
       try { await verifyYouTubeSignIn(true); }
       finally { checkingYouTube = false; checkYouTubeButton.disabled = false; }
     }, 'setting-action');
+    const cookieFileInput = document.createElement('input'); cookieFileInput.type = 'file'; cookieFileInput.accept = '.txt,text/plain'; cookieFileInput.hidden = true; cookieFileInput.setAttribute('aria-label', 'Choose a YouTube cookies.txt file');
+    const importCookiesButton = addButton(youtubeControls, 'Import cookies.txt', () => cookieFileInput.click(), 'setting-action');
+    const clearCookiesButton = addButton(youtubeControls, 'Clear imported cookies', async () => {
+      clearCookiesButton.disabled = true;
+      try { await api('/youtube-cookies', { method: 'DELETE' }); signInStatus.textContent = 'Imported YouTube cookies cleared from this Xovra session.'; clearCookiesButton.hidden = true; }
+      catch (error) { signInStatus.textContent = error.message; }
+      finally { clearCookiesButton.disabled = false; }
+    }, 'setting-action'); clearCookiesButton.hidden = true;
+    cookieFileInput.addEventListener('change', async () => {
+      const file = cookieFileInput.files?.[0];
+      cookieFileInput.value = '';
+      if (!file) return;
+      if (file.size > 512 * 1024) { signInStatus.textContent = 'That file is too large. Export only YouTube cookies and try again.'; return; }
+      importCookiesButton.disabled = true; signInStatus.textContent = 'Importing YouTube cookies locally…';
+      try {
+        const cookieText = await file.text();
+        const imported = await api('/youtube-cookies', { method: 'POST', body: JSON.stringify({ cookieText }) });
+        signInStatus.textContent = imported.connected
+          ? `YouTube confirmed the imported session · ${imported.cookieCount} YouTube cookies. Reimport after restarting Xovra.`
+          : `${imported.cookieCount} YouTube cookies imported, but YouTube did not confirm a signed-in session. Sign into YouTube in Brave and export again if downloads still require sign-in.`;
+        clearCookiesButton.hidden = false;
+      } catch (error) { signInStatus.textContent = error.message; }
+      finally { importCookiesButton.disabled = false; }
+    });
+    signInRow.append(cookieFileInput);
+    void api('/youtube-cookies').then(imported => {
+      if (!signInStatus.isConnected) return;
+      clearCookiesButton.hidden = !imported.imported;
+      if (imported.imported) signInStatus.textContent = imported.connected
+        ? `YouTube confirmed the imported session · ${imported.cookieCount} YouTube cookies.`
+        : `${imported.cookieCount} YouTube cookies are loaded for this Xovra session.`;
+    }).catch(() => {});
     void loginBrowserReady.then(() => { if (signInSelect.isConnected) { signInSelect.value = loginBrowser; signInSelect.disabled = false; } });
     signInSelect.addEventListener('change', async () => { const requestedBrowser = signInSelect.value; signInSelect.disabled = true; signInStatus.textContent = 'Saving locally…'; try { const saved = await api('/preferences', { method: 'POST', body: JSON.stringify({ cookiesBrowser: requestedBrowser }) }); loginBrowser = saved.cookiesBrowser || ''; signInStatus.textContent = loginBrowser ? 'Browser session selected. Analyze the link again to use it.' : 'Sign-in disabled.'; } catch (error) { signInSelect.value = loginBrowser; signInStatus.textContent = error.message; } finally { signInSelect.disabled = false; } });
     const historyRow = document.createElement('div'); historyRow.className = 'setting-row'; const historyInfo = document.createElement('div'); const historyTitle = document.createElement('strong'); historyTitle.textContent = 'Local history'; const historyDescription = document.createElement('span'); historyDescription.textContent = `${readHistory().length} saved links on this device.`; historyInfo.append(historyTitle, historyDescription); historyRow.append(historyInfo); addButton(historyRow, 'Clear history', clearHistory); content.append(historyRow);
@@ -964,7 +996,7 @@ function showPage(page) {
     const checkButton = addButton(updatesRow, 'Check for updates', async () => { checkButton.disabled = true; updateStatus.textContent = 'Checking…'; const result = await checkForAppUpdate(engineState, true); checkButton.disabled = false; updateStatus.textContent = !result ? 'Could not check right now. Try again later.' : result.updateAvailable ? `Version ${result.latestVersion} is ready to install.` : result.latestVersion ? `You’re up to date · v${result.currentVersion}.` : 'Could not check right now. Try again later.'; }, 'setting-action'); content.append(updatesRow);
     const autoRow = document.createElement('div'); autoRow.className = 'setting-row'; const autoInfo = document.createElement('div'); const autoTitle = document.createElement('strong'); autoTitle.textContent = 'Check on startup'; const autoDescription = document.createElement('span'); autoDescription.textContent = 'Show an update notice when a new desktop release is available.'; autoInfo.append(autoTitle, autoDescription); autoRow.append(autoInfo); const autoCheck = document.createElement('input'); autoCheck.type = 'checkbox'; autoCheck.className = 'setting-checkbox'; autoCheck.checked = localStorage.getItem('xovra-auto-update') !== 'false'; autoCheck.setAttribute('aria-label', 'Check for updates on startup'); autoCheck.addEventListener('change', () => { try { localStorage.setItem('xovra-auto-update', String(autoCheck.checked)); } catch {} }); autoRow.append(autoCheck); content.append(autoRow);
     const notes = document.createElement('section'); notes.className = 'release-notes'; const notesTitle = document.createElement('h2'); notesTitle.textContent = 'What’s new'; notes.append(notesTitle);
-    for (const [title, description] of [['A refreshed media desk', 'A clearer link workbench, a more useful recent-links rail, and a layout shaped for both desktop and mobile.'], ['Tools one step away', 'Jump directly from Analyzer into Clip, Convert or Extract Audio.'], ['Keep your place', 'Your source choice, formats, recent links, and update settings continue to work as before.']]) { const note = document.createElement('p'); const label = document.createElement('strong'); label.textContent = title; note.append(label, document.createTextNode(description)); notes.append(note); } content.append(notes);
+    for (const [title, description] of [['Brave YouTube sign-in', 'Import a YouTube-only Netscape cookies file if Windows blocks browser cookie decryption. Xovra checks the session and clears imported cookies when you close the app.'], ['Safer cookie handling', 'Xovra keeps only YouTube cookies in memory and removes its temporary local file after each request.'], ['Use your browser session', 'Continue to check supported browser sessions directly from Settings.']]) { const note = document.createElement('p'); const label = document.createElement('strong'); label.textContent = title; note.append(label, document.createTextNode(description)); notes.append(note); } content.append(notes);
   }
 }
 

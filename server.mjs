@@ -16,6 +16,7 @@ const WORK_DIR = path.resolve(process.env.XOVRA_WORK_DIR || ROOT);
 const HOST = '127.0.0.1';
 let PORT = Number(process.env.XOVRA_PORT || 4317);
 const MAX_BODY = 64 * 1024;
+const MAX_YOUTUBE_COOKIE_FILE = 512 * 1024;
 const MAX_ANALYSES = 3;
 const MAX_QUEUE = 40;
 const DOWNLOAD_CONCURRENCY = 1;
@@ -35,6 +36,7 @@ const JOBS_FILE = path.join(DATA_DIR, 'jobs.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const COOKIE_BROWSERS = new Set(['brave', 'chrome', 'chromium', 'edge', 'firefox', 'opera', 'safari', 'vivaldi', 'whale']);
 let settings = { cookiesBrowser: '' };
+let importedYouTubeCookies = null;
 if (existsSync(SETTINGS_FILE)) {
   try {
     const storedSettings = JSON.parse(readFileSync(SETTINGS_FILE, 'utf8'));
@@ -198,7 +200,72 @@ function run(command, args, { timeout = 15_000, maxOutput = 1024 * 1024, onLine,
   });
 }
 
+function isYouTubeUrl(value) {
+  try {
+    const host = new URL(String(value || '')).hostname.toLowerCase();
+    return host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be' || host === 'youtube-nocookie.com' || host.endsWith('.youtube-nocookie.com');
+  } catch { return false; }
+}
+
+function parseYouTubeCookieFile(value) {
+  if (typeof value !== 'string' || !value.trim()) throw fail(400, 'Choose a Netscape-format YouTube cookies.txt file.', 'youtube_cookie_file_invalid');
+  if (Buffer.byteLength(value, 'utf8') > MAX_YOUTUBE_COOKIE_FILE) throw fail(413, 'That cookies file is too large. Export only YouTube cookies and try again.', 'youtube_cookie_file_too_large');
+  const lines = value.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const header = lines.find(line => line.trim());
+  if (!/^#(?: Netscape HTTP Cookie File| HTTP Cookie File)$/.test(header || '')) throw fail(400, 'That file is not in Netscape cookies.txt format. Export cookies in Netscape format, then try again.', 'youtube_cookie_format_invalid');
+  const cookies = [];
+  let hasSessionCookie = false;
+  for (const line of lines) {
+    if (!line || line.startsWith('#') && !line.startsWith('#HttpOnly_')) continue;
+    const fields = line.split('\t');
+    if (fields.length < 7) continue;
+    const rawDomain = fields[0].replace(/^#HttpOnly_/, '').toLowerCase().replace(/^\./, '');
+    if (rawDomain !== 'youtube.com' && !rawDomain.endsWith('.youtube.com')) continue;
+    if (!/^[\w-]+$/.test(fields[5]) || /[\r\n\t]/.test(fields[6])) continue;
+    cookies.push(line);
+    if (['SAPISID', 'APISID', 'SID', '__Secure-1PSID', '__Secure-3PSID'].includes(fields[5]) && fields[6]) hasSessionCookie = true;
+  }
+  if (!cookies.length || !hasSessionCookie) throw fail(400, 'No YouTube sign-in cookies were found. Export cookies from youtube.com while signed in, then try again.', 'youtube_auth_cookies_missing');
+  return { text: `${header}\n${cookies.join('\n')}\n`, count: cookies.length };
+}
+
+async function verifyImportedYouTubeSession(cookieText) {
+  const now = Math.floor(Date.now() / 1000);
+  const host = 'www.youtube.com';
+  const requestPath = '/feed/history';
+  const cookieHeader = cookieText.split(/\r?\n/).filter(line => line && (!line.startsWith('#') || line.startsWith('#HttpOnly_')))
+    .map(line => line.replace(/^#HttpOnly_/, '').split('\t'))
+    .filter(fields => {
+      if (fields.length < 7 || fields[6].includes(';')) return false;
+      const domain = fields[0].toLowerCase().replace(/^\./, '');
+      const domainMatches = /^TRUE$/i.test(fields[1]) ? (host === domain || host.endsWith(`.${domain}`)) : host === domain;
+      const cookiePath = fields[2] || '/';
+      const pathMatches = requestPath === cookiePath || requestPath.startsWith(cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`);
+      return domainMatches && pathMatches && (fields[4] === '0' || Number(fields[4]) > now);
+    })
+    .map(fields => `${fields[5]}=${fields[6]}`).join('; ');
+  if (!cookieHeader) return false;
+  try {
+    const response = await fetch('https://www.youtube.com/feed/history', {
+      headers: { Cookie: cookieHeader, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36' },
+      redirect: 'follow', signal: AbortSignal.timeout(12_000)
+    });
+    if (!response.ok || /accounts\.google\.com/i.test(response.url)) return false;
+    const html = await response.text();
+    return /["']LOGGED_IN["']\s*:\s*true/i.test(html);
+  } catch { return false; }
+}
+
 async function runWithCookies(command, args, options, cookiesBrowser = '') {
+  if (importedYouTubeCookies && isYouTubeUrl(args.at(-1))) {
+    await mkdir(DATA_DIR, { recursive: true });
+    const cookieFile = path.join(DATA_DIR, `xovra-youtube-session-${randomUUID()}.txt`);
+    await writeFile(cookieFile, importedYouTubeCookies.text, { mode: 0o600, flag: 'wx' });
+    const withCookieFile = [...args];
+    withCookieFile.splice(Math.max(0, withCookieFile.length - 1), 0, '--cookies', cookieFile);
+    try { return await run(command, withCookieFile, options); }
+    finally { await rm(cookieFile, { force: true }).catch(() => {}); }
+  }
   const withBrowserCookies = [...args];
   if (cookiesBrowser) withBrowserCookies.splice(Math.max(0, withBrowserCookies.length - 1), 0, '--cookies-from-browser', cookiesBrowser);
   return run(command, withBrowserCookies, options);
@@ -209,7 +276,7 @@ function friendlyBrowserCookieError(raw, browser) {
   const browserLabel = ({ brave: 'Brave', chrome: 'Chrome', chromium: 'Chromium', edge: 'Edge', firefox: 'Firefox', opera: 'Opera', safari: 'Safari', vivaldi: 'Vivaldi', whale: 'Whale' })[browser] || browser;
   if (/could not copy.*cookie|database is locked|permission denied.*cookie/i.test(text)) return `Xovra could not read ${browserLabel}'s cookie database. Close ${browserLabel} completely, including its background processes, then check again.`;
   if (/could not find.*cookies database|could not find.*cookie database/i.test(text)) return `Xovra could not find ${browserLabel}'s active profile. Sign in to YouTube in ${browserLabel}, select the profile you used, then check again.`;
-  if (/failed to decrypt.*(dpapi|cookie)|could not decrypt/i.test(text)) return `Windows could not decrypt ${browserLabel}'s saved YouTube cookies. Try the browser profile you signed in with, then restart Xovra and check again.`;
+  if (/failed to decrypt.*(dpapi|cookie)|could not decrypt/i.test(text)) return `Windows would not decrypt ${browserLabel}'s saved YouTube cookies. In Settings, use Import cookies.txt with a YouTube-only Netscape export from your signed-in browser.`;
   return friendlyExtractorError(text) || 'Xovra could not verify this browser session.';
 }
 
@@ -929,15 +996,15 @@ async function getAppUpdateInfo(forceRefresh = false) {
   }
 }
 
-async function readJson(req) {
+async function readJson(req, maxBytes = MAX_BODY) {
   const contentType = req.headers['content-type'] || '';
   if (!contentType.toLowerCase().includes('application/json')) throw fail(415, 'Send a JSON request body.', 'invalid_content_type');
   const length = Number(req.headers['content-length'] || 0);
-  if (length > MAX_BODY) throw fail(413, 'The request is too large.', 'body_too_large');
+  if (length > maxBytes) throw fail(413, 'The request is too large.', 'body_too_large');
   let body = '';
   for await (const chunk of req) {
     body += chunk.toString('utf8');
-    if (Buffer.byteLength(body) > MAX_BODY) throw fail(413, 'The request is too large.', 'body_too_large');
+    if (Buffer.byteLength(body) > maxBytes) throw fail(413, 'The request is too large.', 'body_too_large');
   }
   try { return JSON.parse(body || '{}'); } catch { throw fail(400, 'The request body is not valid JSON.', 'invalid_json'); }
 }
@@ -949,6 +1016,18 @@ async function handleApi(req, res, pathname) {
   if (req.method === 'GET' && pathname === '/api/youtube-auth') {
     const browser = new URL(req.url, `http://${HOST}:${PORT}`).searchParams.get('browser');
     return json(res, 200, await checkYouTubeBrowserSignIn(browser));
+  }
+  if (req.method === 'GET' && pathname === '/api/youtube-cookies') return json(res, 200, { imported: Boolean(importedYouTubeCookies), connected: Boolean(importedYouTubeCookies?.connected), cookieCount: importedYouTubeCookies?.count || 0 });
+  if (req.method === 'POST' && pathname === '/api/youtube-cookies') {
+    const body = await readJson(req, MAX_YOUTUBE_COOKIE_FILE + 8192);
+    importedYouTubeCookies = parseYouTubeCookieFile(body.cookieText);
+    const connected = await verifyImportedYouTubeSession(importedYouTubeCookies.text);
+    importedYouTubeCookies.connected = connected;
+    return json(res, 200, { imported: true, connected, cookieCount: importedYouTubeCookies.count });
+  }
+  if (req.method === 'DELETE' && pathname === '/api/youtube-cookies') {
+    importedYouTubeCookies = null;
+    return json(res, 200, { imported: false, cookieCount: 0 });
   }
   if (req.method === 'GET' && pathname === '/api/preferences') return json(res, 200, { cookiesBrowser: settings.cookiesBrowser });
   if (req.method === 'POST' && pathname === '/api/preferences') {
@@ -1084,7 +1163,7 @@ async function serveStatic(req, res, pathname) {
 
 async function startServer({ port = Number(process.env.XOVRA_PORT || 4317) } = {}) {
   await mkdir(DATA_DIR, { recursive: true });
-  const staleCookieChecks = (await readdir(DATA_DIR)).filter(name => /^xovra-youtube-check-[a-f0-9-]+\.txt$/i.test(name));
+  const staleCookieChecks = (await readdir(DATA_DIR)).filter(name => /^xovra-youtube-(?:check|session)-[a-f0-9-]+\.txt$/i.test(name));
   await Promise.all(staleCookieChecks.map(name => rm(path.join(DATA_DIR, name), { force: true }).catch(() => {})));
   await mkdir(WORK_DIR, { recursive: true });
   await loadJobs();

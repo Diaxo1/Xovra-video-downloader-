@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.7 — Brave YouTube cookie import
+
+- Added a local import option for Netscape-format YouTube cookies when Windows blocks browser cookie decryption.
+- Filters imported cookie files to YouTube domains, checks whether YouTube recognizes the session, and keeps the session in memory only while Xovra is open.
+- Writes a short-lived local cookie file only while a YouTube request runs, then removes it; added a Settings action to clear the imported session.
+
 ## 1.0.6 — YouTube sign-in check
 
 - Added a YouTube browser-session check in Settings, with clear guidance when the selected browser profile cannot be read.
