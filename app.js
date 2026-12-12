@@ -927,10 +927,35 @@ function showPage(page) {
     for (const [value, label] of [['light', 'Light'], ['dark', 'Dark']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; theme.append(option); }
     theme.value = document.documentElement.dataset.theme; theme.addEventListener('change', () => setTheme(theme.value)); themeRow.append(themeInfo, theme); content.append(themeRow);
     const engineRow = document.createElement('div'); engineRow.className = 'setting-row'; const engineInfo = document.createElement('div'); const engineTitle = document.createElement('strong'); engineTitle.textContent = 'Local engine'; const engineDescription = document.createElement('span'); engineDescription.textContent = engineState?.ready ? (engineState.ffmpeg.available ? 'Connected · yt-dlp and FFmpeg ready' : 'Connected · FFmpeg not found') : 'Not connected'; engineInfo.append(engineTitle, engineDescription); engineRow.append(engineInfo); addButton(engineRow, engineState?.desktop ? 'Engine status' : 'Engine setup', openConnect); content.append(engineRow);
-    const signInRow = document.createElement('div'); signInRow.className = 'setting-row'; const signInInfo = document.createElement('div'); const signInTitle = document.createElement('strong'); signInTitle.textContent = 'Source sign-in'; const signInDescription = document.createElement('span'); signInDescription.textContent = 'First sign in to the source in your browser. Xovra’s local downloader can read that browser session; it never asks for your password or stores cookie values. Only download media you have permission to use.'; signInInfo.append(signInTitle, signInDescription); signInRow.append(signInInfo);
+    const signInRow = document.createElement('div'); signInRow.className = 'setting-row source-auth-row'; const signInInfo = document.createElement('div'); const signInTitle = document.createElement('strong'); signInTitle.textContent = 'YouTube sign-in'; const signInDescription = document.createElement('span'); signInDescription.textContent = 'Sign in with your usual browser. Xovra checks whether the session is readable and removes its temporary check file; it never asks for your password.'; signInInfo.append(signInTitle, signInDescription); signInRow.append(signInInfo);
     const signInSelect = document.createElement('select'); signInSelect.setAttribute('aria-label', 'Browser used for source sign-in');
     for (const [value, label] of [['', 'Off · public links only'], ['chrome', 'Google Chrome'], ['edge', 'Microsoft Edge'], ['firefox', 'Firefox'], ['brave', 'Brave'], ['chromium', 'Chromium'], ['opera', 'Opera'], ['vivaldi', 'Vivaldi'], ['safari', 'Safari']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; signInSelect.append(option); }
-    signInSelect.value = loginBrowser; signInSelect.disabled = true; const signInStatus = document.createElement('span'); signInStatus.className = 'setting-status'; signInStatus.setAttribute('aria-live', 'polite'); signInInfo.append(signInStatus); signInRow.append(signInSelect); content.append(signInRow);
+    signInSelect.value = loginBrowser; signInSelect.disabled = true; const signInStatus = document.createElement('span'); signInStatus.className = 'setting-status'; signInStatus.setAttribute('aria-live', 'polite'); signInStatus.textContent = 'Choose the browser where you signed into YouTube, then check the session.'; signInInfo.append(signInStatus); signInRow.append(signInSelect); content.append(signInRow);
+    const youtubeControls = document.createElement('div'); youtubeControls.className = 'setting-controls'; signInRow.append(youtubeControls);
+    const verifyYouTubeSignIn = async (showNotConnected = true) => {
+      try {
+        const browser = signInSelect.value;
+        if (!browser) { if (showNotConnected) signInStatus.textContent = 'Choose the browser where you signed into YouTube first.'; return; }
+        const browserLabel = ({ brave: 'Brave', chrome: 'Chrome', chromium: 'Chromium', edge: 'Edge', firefox: 'Firefox', opera: 'Opera', safari: 'Safari', vivaldi: 'Vivaldi' })[browser] || browser;
+        signInStatus.textContent = 'Checking YouTube sign-in…';
+        const auth = await api(`/youtube-auth?browser=${encodeURIComponent(browser)}`);
+        if (!auth.connected) { if (showNotConnected) signInStatus.textContent = `Xovra can read ${browserLabel}, but it did not find a signed-in YouTube session.`; return; }
+        const saved = await api('/preferences', { method: 'POST', body: JSON.stringify({ cookiesBrowser: browser }) });
+        loginBrowser = saved.cookiesBrowser || browser; signInSelect.value = loginBrowser;
+        signInStatus.textContent = `Session found · Xovra read YouTube sign-in cookies from ${browserLabel}. Keep it closed while analyzing or downloading.`;
+      } catch (error) { if (showNotConnected) signInStatus.textContent = error.message; }
+    };
+    addButton(youtubeControls, 'Open YouTube', () => {
+      window.open('https://www.youtube.com/', '_blank', 'noopener,noreferrer');
+      signInStatus.textContent = 'YouTube opened in your browser. Sign in there, select that browser here, then check the session.';
+    }, 'setting-action');
+    let checkingYouTube = false;
+    const checkYouTubeButton = addButton(youtubeControls, 'Check sign-in', async () => {
+      if (checkingYouTube) return;
+      checkingYouTube = true; checkYouTubeButton.disabled = true;
+      try { await verifyYouTubeSignIn(true); }
+      finally { checkingYouTube = false; checkYouTubeButton.disabled = false; }
+    }, 'setting-action');
     void loginBrowserReady.then(() => { if (signInSelect.isConnected) { signInSelect.value = loginBrowser; signInSelect.disabled = false; } });
     signInSelect.addEventListener('change', async () => { const requestedBrowser = signInSelect.value; signInSelect.disabled = true; signInStatus.textContent = 'Saving locally…'; try { const saved = await api('/preferences', { method: 'POST', body: JSON.stringify({ cookiesBrowser: requestedBrowser }) }); loginBrowser = saved.cookiesBrowser || ''; signInStatus.textContent = loginBrowser ? 'Browser session selected. Analyze the link again to use it.' : 'Sign-in disabled.'; } catch (error) { signInSelect.value = loginBrowser; signInStatus.textContent = error.message; } finally { signInSelect.disabled = false; } });
     const historyRow = document.createElement('div'); historyRow.className = 'setting-row'; const historyInfo = document.createElement('div'); const historyTitle = document.createElement('strong'); historyTitle.textContent = 'Local history'; const historyDescription = document.createElement('span'); historyDescription.textContent = `${readHistory().length} saved links on this device.`; historyInfo.append(historyTitle, historyDescription); historyRow.append(historyInfo); addButton(historyRow, 'Clear history', clearHistory); content.append(historyRow);

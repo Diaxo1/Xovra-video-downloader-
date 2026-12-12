@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.6 — YouTube sign-in check
+
+- Added a YouTube browser-session check in Settings, with clear guidance when the selected browser profile cannot be read.
+- Added an Open YouTube shortcut to the system browser; Xovra checks for sign-in cookies locally and deletes its temporary check file.
+- Kept account passwords out of Xovra and preserved the existing browser-cookie flow for downloads.
+
 ## 1.0.2 — Stable cross-platform patch
 
 - Includes the long-download, progress, FFmpeg resource, and typography fixes from 1.0.1.

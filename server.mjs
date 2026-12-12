@@ -198,6 +198,45 @@ function run(command, args, { timeout = 15_000, maxOutput = 1024 * 1024, onLine,
   });
 }
 
+async function runWithCookies(command, args, options, cookiesBrowser = '') {
+  const withBrowserCookies = [...args];
+  if (cookiesBrowser) withBrowserCookies.splice(Math.max(0, withBrowserCookies.length - 1), 0, '--cookies-from-browser', cookiesBrowser);
+  return run(command, withBrowserCookies, options);
+}
+
+function friendlyBrowserCookieError(raw, browser) {
+  const text = String(raw || '').replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(-6).join(' ');
+  const browserLabel = ({ brave: 'Brave', chrome: 'Chrome', chromium: 'Chromium', edge: 'Edge', firefox: 'Firefox', opera: 'Opera', safari: 'Safari', vivaldi: 'Vivaldi', whale: 'Whale' })[browser] || browser;
+  if (/could not copy.*cookie|database is locked|permission denied.*cookie/i.test(text)) return `Xovra could not read ${browserLabel}'s cookie database. Close ${browserLabel} completely, including its background processes, then check again.`;
+  if (/could not find.*cookies database|could not find.*cookie database/i.test(text)) return `Xovra could not find ${browserLabel}'s active profile. Sign in to YouTube in ${browserLabel}, select the profile you used, then check again.`;
+  if (/failed to decrypt.*(dpapi|cookie)|could not decrypt/i.test(text)) return `Windows could not decrypt ${browserLabel}'s saved YouTube cookies. Try the browser profile you signed in with, then restart Xovra and check again.`;
+  return friendlyExtractorError(text) || 'Xovra could not verify this browser session.';
+}
+
+async function checkYouTubeBrowserSignIn(browserValue) {
+  const browser = normalizeCookiesBrowser(browserValue);
+  if (!browser) throw fail(400, 'Choose the browser you use for YouTube sign-in first.', 'browser_required');
+  const binary = await findBinary('yt-dlp', ['--version']);
+  if (!binary) throw fail(503, 'yt-dlp is not installed. Run npm run setup:engine, then restart Xovra.', 'ytdlp_missing');
+  await mkdir(DATA_DIR, { recursive: true });
+  const cookieFile = path.join(DATA_DIR, `xovra-youtube-check-${randomUUID()}.txt`);
+  const args = ['--ignore-config', '--no-playlist', '--no-warnings', '--skip-download', '--dump-single-json', '--cookies-from-browser', browser, '--cookies', cookieFile, '--socket-timeout', '20', 'https://www.youtube.com/watch?v=BaW_jenozKc'];
+  try {
+    let checkError = null;
+    try { await run(binary.path, args, { timeout: ANALYSIS_TIMEOUT, maxOutput: 2 * 1024 * 1024, failureFormatter: raw => friendlyBrowserCookieError(raw, browser) }); }
+    catch (error) { checkError = error; }
+    let cookieText = '';
+    try { cookieText = await readFile(cookieFile, 'utf8'); } catch {}
+    const signedIn = cookieText.split(/\r?\n/).some(line => {
+      const fields = line.replace(/^#HttpOnly_/, '').split('\t');
+      const domain = fields[0]?.toLowerCase().replace(/^\./, '');
+      return Boolean(domain) && (domain === 'youtube.com' || domain.endsWith('.youtube.com')) && ['SAPISID', 'APISID', 'SID', '__Secure-1PSID', '__Secure-3PSID'].includes(fields[5]) && Boolean(fields[6]);
+    });
+    if (!signedIn && checkError) throw checkError;
+    return { connected: signedIn, browser };
+  } finally { await rm(cookieFile, { force: true }).catch(() => {}); }
+}
+
 function friendlyExtractorError(raw) {
   const text = String(raw || '').replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(-6).join(' ');
   if (/could not copy.*cookie|cookie database|failed to decrypt.*cookie|could not find.*browser/i.test(text)) return 'Xovra could not read that browser’s sign-in. Close the browser completely and try again, or choose another browser in Settings.';
@@ -328,9 +367,8 @@ async function analyzeUrl(raw, cookiesBrowser = '') {
   activeAnalyses++;
   try {
     const args = ['--ignore-config', '--no-playlist', '--no-warnings', '--skip-download', '--dump-single-json', '--socket-timeout', '20'];
-    if (cookiesBrowser) args.push('--cookies-from-browser', cookiesBrowser);
     args.push(url);
-    const result = await run(binary.path, args, { timeout: ANALYSIS_TIMEOUT, maxOutput: 16 * 1024 * 1024 });
+    const result = await runWithCookies(binary.path, args, { timeout: ANALYSIS_TIMEOUT, maxOutput: 16 * 1024 * 1024 }, cookiesBrowser);
     let info;
     try { info = JSON.parse(result.stdout.trim()); } catch { throw fail(502, 'The extractor returned unreadable media information.', 'invalid_engine_response'); }
     return normalizeInfo(info, url, cookiesBrowser);
@@ -555,9 +593,8 @@ async function runDownload({ job, formatExpression }) {
     } else if (['mp4', 'webm'].includes(job.outputFormat)) {
       args.push('--merge-output-format', job.outputFormat, '--remux-video', job.outputFormat);
     }
-    if (job.cookiesBrowser) args.push('--cookies-from-browser', job.cookiesBrowser);
     args.push(job.url);
-    const result = await run(binary.path, args, { timeout: DOWNLOAD_TIMEOUT, maxOutput: 2 * 1024 * 1024, onLine: line => parseProgress(line, job), onStart: child => activeProcesses.set(job.id, child) });
+    const result = await runWithCookies(binary.path, args, { timeout: DOWNLOAD_TIMEOUT, maxOutput: 2 * 1024 * 1024, onLine: line => parseProgress(line, job), onStart: child => activeProcesses.set(job.id, child) }, job.cookiesBrowser);
     if (job.status === 'cancelled') return;
     if (!job.outputPath) {
       const line = result.stdout.split(/\r?\n/).find(item => item.includes('XOVRA_FILE:'));
@@ -638,12 +675,11 @@ async function runClip(job, binaryPath, ffmpegPath) {
   } else {
     args = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s', '--download-sections', section, '--force-keyframes-at-cuts', '--recode-video', 'mp4', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 1 -filter_threads 1', '--postprocessor-args', 'VideoConvertor+ffmpeg_o:-threads 1 -filter_threads 1 -filter_complex_threads 1 -preset ultrafast', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--format', 'bestvideo*+bestaudio/best', '--output', template, '--windows-filenames', '--trim-filenames', '140', '--socket-timeout', '20'];
     if (ffmpegPath && path.isAbsolute(ffmpegPath)) args.push('--ffmpeg-location', ffmpegPath);
-    if (job.cookiesBrowser) args.push('--cookies-from-browser', job.cookiesBrowser);
     args.push(job.url);
     updateClipJob(job, { status: 'downloading', progress: 0 });
   }
   try {
-    const result = await run(command, args, { timeout: DOWNLOAD_TIMEOUT, maxOutput: 2 * 1024 * 1024, onLine: line => clipProgress(line, job), onStart: child => activeProcesses.set(job.id, child), failureFormatter: friendlyClipError });
+    const result = await runWithCookies(command, args, { timeout: DOWNLOAD_TIMEOUT, maxOutput: 2 * 1024 * 1024, onLine: line => clipProgress(line, job), onStart: child => activeProcesses.set(job.id, child), failureFormatter: friendlyClipError }, job.cookiesBrowser);
     if (job.status === 'cancelled') return;
     if (!job.outputPath) {
       const line = result.stdout.split(/\r?\n/).find(item => item.startsWith('XOVRA_FILE:'));
@@ -787,10 +823,9 @@ async function runMediaTool(job, ytdlpPath, ffmpegPath) {
       const sourceFormat = job.operation === 'audio' ? 'bestaudio/best' : 'bestvideo*+bestaudio/best';
       const downloadArgs = ['--ignore-config', '--no-playlist', '--no-warnings', '--no-colors', '--newline', '--progress', '--progress-template', 'download:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s', '--print', 'after_move:XOVRA_FILE:%(filepath)s', '--postprocessor-args', 'Merger+ffmpeg_o:-threads 1 -filter_threads 1', '--format', sourceFormat, '--output', sourceTemplate, '--windows-filenames', '--socket-timeout', '20'];
       if (path.isAbsolute(ffmpegPath)) downloadArgs.push('--ffmpeg-location', ffmpegPath);
-      if (job.cookiesBrowser) downloadArgs.push('--cookies-from-browser', job.cookiesBrowser);
       downloadArgs.push(job.url);
       updateMediaToolJob(job, { status: 'downloading', progress: 0 });
-      const downloadResult = await run(ytdlpPath, downloadArgs, { timeout: DOWNLOAD_TIMEOUT, maxOutput: 2 * 1024 * 1024, onLine: line => mediaToolProgress(line, job), onStart: child => activeProcesses.set(job.id, child), failureFormatter: friendlyMediaToolError });
+      const downloadResult = await runWithCookies(ytdlpPath, downloadArgs, { timeout: DOWNLOAD_TIMEOUT, maxOutput: 2 * 1024 * 1024, onLine: line => mediaToolProgress(line, job), onStart: child => activeProcesses.set(job.id, child), failureFormatter: friendlyMediaToolError }, job.cookiesBrowser);
       if (job.status === 'cancelled') return;
       if (!job.inputPath) {
         const line = downloadResult.stdout.split(/\r?\n/).find(item => item.startsWith('XOVRA_FILE:'));
@@ -911,6 +946,10 @@ async function handleApi(req, res, pathname) {
   if (!localRequest(req)) return json(res, 403, { error: 'This local engine only accepts requests from Xovra.', code: 'origin_rejected' });
   if (req.method === 'GET' && pathname === '/api/status') return json(res, 200, await engineStatus());
   if (req.method === 'GET' && pathname === '/api/update') return json(res, 200, await getAppUpdateInfo(new URL(req.url, 'http://127.0.0.1').searchParams.get('refresh') === '1'));
+  if (req.method === 'GET' && pathname === '/api/youtube-auth') {
+    const browser = new URL(req.url, `http://${HOST}:${PORT}`).searchParams.get('browser');
+    return json(res, 200, await checkYouTubeBrowserSignIn(browser));
+  }
   if (req.method === 'GET' && pathname === '/api/preferences') return json(res, 200, { cookiesBrowser: settings.cookiesBrowser });
   if (req.method === 'POST' && pathname === '/api/preferences') {
     const body = await readJson(req);
@@ -1045,6 +1084,8 @@ async function serveStatic(req, res, pathname) {
 
 async function startServer({ port = Number(process.env.XOVRA_PORT || 4317) } = {}) {
   await mkdir(DATA_DIR, { recursive: true });
+  const staleCookieChecks = (await readdir(DATA_DIR)).filter(name => /^xovra-youtube-check-[a-f0-9-]+\.txt$/i.test(name));
+  await Promise.all(staleCookieChecks.map(name => rm(path.join(DATA_DIR, name), { force: true }).catch(() => {})));
   await mkdir(WORK_DIR, { recursive: true });
   await loadJobs();
   await cleanupStagedMedia();

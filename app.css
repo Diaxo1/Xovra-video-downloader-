@@ -598,6 +598,11 @@ body {
 #clip-output-note { flex: 1; color: var(--muted); font-size: 14px; }
 .setting-row { min-height: 76px; border-radius: 16px; box-shadow: none; }
 .setting-status { flex-basis: 100%; color: var(--muted); font-size: 14px; }
+.setting-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.source-auth-row { display: grid; grid-template-columns: minmax(220px, 1fr) auto; gap: 12px 20px; padding: 16px 0; }
+.source-auth-row > div:first-child { grid-column: 1 / -1; }
+.source-auth-row select { grid-column: 1; grid-row: 2; justify-self: start; min-width: 220px; }
+.source-auth-row .setting-controls { grid-column: 2; grid-row: 2; }
 .setting-checkbox { width: 22px; height: 22px; accent-color: #67851e; }
 .setting-action { min-height: 42px; padding-inline: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-solid); color: var(--ink); font-size: 14px; font-weight: 600; cursor: pointer; }
 .setting-action:hover { border-color: var(--line-strong); background: var(--bg); }
@@ -659,6 +664,9 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
   .clip-export-row { align-items: stretch; }
   #clip-output-note { flex-basis: 100%; }
   .setting-row { grid-template-columns: minmax(0,1fr) auto; }
+  .source-auth-row { grid-template-columns: minmax(0,1fr); }
+  .source-auth-row select, .source-auth-row .setting-controls { grid-column: 1; grid-row: auto; width: 100%; }
+  .source-auth-row .setting-controls { justify-content: flex-start; }
 }
 @supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
   @media (max-width: 760px) {

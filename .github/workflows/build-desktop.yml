@@ -99,4 +99,4 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --title "Xovra $version" \
-            --notes "Xovra 1.0.5 adds optional local browser sign-in for yt-dlp analysis and downloads, explicit MP4/WebM output, clearer access/codec errors, and smaller page headings. It reads the selected browser session locally, does not store passwords or cookie values, and does not bypass DRM or other protections. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."
+            --notes "Xovra 1.0.6 adds a YouTube browser-session check in Settings with clearer browser-profile diagnostics. Sign in through your regular browser, choose it in Xovra, and check that the session is readable. Xovra never asks for your password and removes its temporary cookie-check file. This update also includes the MP4/WebM output and smaller page headings from earlier patches. Sign-in does not bypass DRM or other protections. Windows builds are currently unsigned. Verify downloaded files with SHA256SUMS.txt."
