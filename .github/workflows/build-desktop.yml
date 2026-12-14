@@ -39,7 +39,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes fakeroot rpm
+          sudo apt-get install --yes fakeroot rpm unzip
       - name: Install project dependencies
         run: npm install --no-audit --no-fund
       - name: Build native packages
@@ -99,4 +99,4 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --title "Xovra $version" \
-            --notes "Xovra 1.0.7 adds a YouTube-only Netscape cookies.txt import for cases where Windows blocks browser-cookie decryption. Xovra keeps imported cookies in memory while it is open, checks whether YouTube recognizes the session, and deletes temporary files after each request. Cookie files can grant account access; keep them private. This release includes the YouTube browser sign-in check and earlier MP4/WebM format, download progress, and heading-size fixes. Sign-in does not bypass DRM or other protections. Windows builds are currently unsigned. Verify downloads with SHA256SUMS.txt."
+            --notes "Xovra 1.0.8 bundles the Deno JavaScript runtime required by current yt-dlp YouTube extraction, fixing cases where YouTube returned no downloadable formats. It also includes the local YouTube cookies.txt import for Windows browser-decryption failures. Xovra keeps imported cookies in memory while open, checks whether YouTube recognizes the session, and deletes temporary files after each request. Cookie files can grant account access; keep them private. Sign-in does not bypass DRM or other protections. Windows builds are currently unsigned. Verify downloads with SHA256SUMS.txt."

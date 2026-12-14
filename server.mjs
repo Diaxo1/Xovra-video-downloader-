@@ -257,18 +257,27 @@ async function verifyImportedYouTubeSession(cookieText) {
 }
 
 async function runWithCookies(command, args, options, cookiesBrowser = '') {
+  const withJavaScriptRuntime = await ytDlpWithJavaScriptRuntime(args);
   if (importedYouTubeCookies && isYouTubeUrl(args.at(-1))) {
     await mkdir(DATA_DIR, { recursive: true });
     const cookieFile = path.join(DATA_DIR, `xovra-youtube-session-${randomUUID()}.txt`);
     await writeFile(cookieFile, importedYouTubeCookies.text, { mode: 0o600, flag: 'wx' });
-    const withCookieFile = [...args];
+    const withCookieFile = [...withJavaScriptRuntime];
     withCookieFile.splice(Math.max(0, withCookieFile.length - 1), 0, '--cookies', cookieFile);
     try { return await run(command, withCookieFile, options); }
     finally { await rm(cookieFile, { force: true }).catch(() => {}); }
   }
-  const withBrowserCookies = [...args];
+  const withBrowserCookies = withJavaScriptRuntime;
   if (cookiesBrowser) withBrowserCookies.splice(Math.max(0, withBrowserCookies.length - 1), 0, '--cookies-from-browser', cookiesBrowser);
   return run(command, withBrowserCookies, options);
+}
+
+async function ytDlpWithJavaScriptRuntime(args) {
+  const deno = await findBinary('deno', ['--version']);
+  if (!deno) return [...args];
+  const result = [...args];
+  result.splice(Math.max(0, result.length - 1), 0, '--js-runtimes', `deno:${deno.path}`);
+  return result;
 }
 
 function friendlyBrowserCookieError(raw, browser) {
@@ -287,7 +296,7 @@ async function checkYouTubeBrowserSignIn(browserValue) {
   if (!binary) throw fail(503, 'yt-dlp is not installed. Run npm run setup:engine, then restart Xovra.', 'ytdlp_missing');
   await mkdir(DATA_DIR, { recursive: true });
   const cookieFile = path.join(DATA_DIR, `xovra-youtube-check-${randomUUID()}.txt`);
-  const args = ['--ignore-config', '--no-playlist', '--no-warnings', '--skip-download', '--dump-single-json', '--cookies-from-browser', browser, '--cookies', cookieFile, '--socket-timeout', '20', 'https://www.youtube.com/watch?v=BaW_jenozKc'];
+  const args = await ytDlpWithJavaScriptRuntime(['--ignore-config', '--no-playlist', '--no-warnings', '--skip-download', '--dump-single-json', '--cookies-from-browser', browser, '--cookies', cookieFile, '--socket-timeout', '20', 'https://www.youtube.com/watch?v=BaW_jenozKc']);
   try {
     let checkError = null;
     try { await run(binary.path, args, { timeout: ANALYSIS_TIMEOUT, maxOutput: 2 * 1024 * 1024, failureFormatter: raw => friendlyBrowserCookieError(raw, browser) }); }
@@ -325,6 +334,12 @@ async function findBinary(name, args) {
     if (bundledEngineDir) candidates.push(path.join(bundledEngineDir, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp'));
     candidates.push(path.join(DATA_DIR, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp'));
     candidates.push(process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+  } else if (name === 'deno') {
+    const executable = process.platform === 'win32' ? 'deno.exe' : 'deno';
+    const configured = process.env.XOVRA_DENO;
+    if (configured) candidates.push(configured);
+    if (bundledEngineDir) candidates.push(path.join(bundledEngineDir, executable));
+    candidates.push(path.join(DATA_DIR, 'bin', executable), executable);
   } else if (name === 'ffprobe') {
     const executable = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
     const configured = process.env.XOVRA_FFPROBE;
@@ -352,8 +367,8 @@ async function findBinary(name, args) {
 }
 
 async function engineStatus() {
-  const [ytDlp, ffmpeg] = await Promise.all([findBinary('yt-dlp', ['--version']), findBinary('ffmpeg', ['-version'])]);
-  return { version: APP_VERSION, ready: Boolean(ytDlp), desktop: process.env.XOVRA_DESKTOP === '1', ytdlp: ytDlp ? { available: true, version: ytDlp.version } : { available: false }, ffmpeg: ffmpeg ? { available: true, version: ffmpeg.version } : { available: false }, downloadDirectory: DOWNLOAD_DIR };
+  const [ytDlp, deno, ffmpeg] = await Promise.all([findBinary('yt-dlp', ['--version']), findBinary('deno', ['--version']), findBinary('ffmpeg', ['-version'])]);
+  return { version: APP_VERSION, ready: Boolean(ytDlp), desktop: process.env.XOVRA_DESKTOP === '1', ytdlp: ytDlp ? { available: true, version: ytDlp.version } : { available: false }, deno: deno ? { available: true, version: deno.version } : { available: false }, ffmpeg: ffmpeg ? { available: true, version: ffmpeg.version } : { available: false }, downloadDirectory: DOWNLOAD_DIR };
 }
 
 function fileSize(value) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.8 — YouTube format extraction fix
+
+- Bundled and checksum-verified Deno, the JavaScript runtime required by current yt-dlp YouTube extraction.
+- Configured the engine to use the bundled runtime on YouTube analysis and download requests.
+- Kept the YouTube cookie import added in 1.0.7 for Windows browser-decryption failures.
+
 ## 1.0.7 — Brave YouTube cookie import
 
 - Added a local import option for Netscape-format YouTube cookies when Windows blocks browser cookie decryption.

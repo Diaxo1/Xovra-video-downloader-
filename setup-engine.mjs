@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,18 @@ const platformAssets = {
   darwin: { x64: 'yt-dlp_macos', arm64: 'yt-dlp_macos' },
   linux: { x64: 'yt-dlp_linux', arm64: 'yt-dlp_linux_aarch64', arm: 'yt-dlp_linux_armv7l' }
 };
+const denoAssets = {
+  win32: { x64: 'deno-x86_64-pc-windows-msvc.zip' },
+  linux: { x64: 'deno-x86_64-unknown-linux-gnu.zip' }
+};
+
+function runProgram(command, args, label) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: 'ignore', windowsHide: true });
+    child.once('error', () => reject(new Error(`${label} could not start. Install the system unzip tool and run engine setup again.`)));
+    child.once('close', code => code === 0 ? resolve() : reject(new Error(`${label} failed while extracting the Deno runtime.`)));
+  });
+}
 
 async function downloadAsset(url, { label, maxBytes, timeoutMs }) {
   const controller = AbortSignal.timeout(timeoutMs);
@@ -102,10 +115,52 @@ async function installYtDlp({ platform = process.platform, arch = process.arch, 
   return { path: outputPath, version: release.tag_name };
 }
 
+async function installDeno({ platform = process.platform, arch = process.arch, outputDir = binDir } = {}) {
+  const assetName = denoAssets[platform]?.[arch];
+  if (!assetName) throw new Error(`No Deno JavaScript runtime release is listed for ${platform}/${arch}.`);
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'Xovra-local-engine-setup' };
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const releaseResponse = await fetch('https://api.github.com/repos/denoland/deno/releases/latest', { headers, signal: AbortSignal.timeout(30_000) });
+  if (!releaseResponse.ok) throw new Error(`Deno release lookup failed (${releaseResponse.status}).`);
+  const release = await releaseResponse.json();
+  const asset = release.assets?.find(item => item.name === assetName);
+  const checksumAsset = release.assets?.find(item => item.name === `${assetName}.sha256sum`);
+  const allowedPrefix = 'https://github.com/denoland/deno/releases/download/';
+  if (!asset || !checksumAsset || !asset.browser_download_url.startsWith(allowedPrefix) || !checksumAsset.browser_download_url.startsWith(allowedPrefix)) {
+    throw new Error(`The latest Deno release did not include the expected ${assetName} archive and checksum.`);
+  }
+  if (Number.isFinite(asset.size) && (asset.size < 1 || asset.size > 150 * 1024 * 1024)) throw new Error('The Deno release archive has an unexpected size.');
+  console.log(`Downloading Deno ${release.tag_name} for ${platform}/${arch}…`);
+  const checksumData = await downloadAsset(checksumAsset.browser_download_url, { label: 'Deno SHA-256 checksum', maxBytes: 4096, timeoutMs: 30_000 });
+  const archive = await downloadAsset(asset.browser_download_url, { label: 'Deno JavaScript runtime', maxBytes: 150 * 1024 * 1024, timeoutMs: 5 * 60 * 1000 });
+  const expected = checksumData.toString('utf8').trim().match(/^([a-f0-9]{64})/i)?.[1];
+  const actual = createHash('sha256').update(archive).digest('hex');
+  if (!expected || actual.toLowerCase() !== expected.toLowerCase()) throw new Error('The Deno runtime did not match its published SHA-256 checksum.');
+
+  await mkdir(outputDir, { recursive: true });
+  const temporaryDir = await mkdtemp(path.join(outputDir, '.deno-extract-'));
+  const archivePath = path.join(temporaryDir, assetName);
+  try {
+    await writeFile(archivePath, archive);
+    if (platform === 'win32') await runProgram('tar.exe', ['-xf', archivePath, '-C', temporaryDir], 'Deno archive extraction');
+    else await runProgram('unzip', ['-o', archivePath, '-d', temporaryDir], 'Deno archive extraction');
+    const outputName = platform === 'win32' ? 'deno.exe' : 'deno';
+    const extractedPath = path.join(temporaryDir, outputName);
+    const outputPath = path.join(outputDir, outputName);
+    await rm(outputPath, { force: true });
+    await rename(extractedPath, outputPath);
+    if (platform !== 'win32') await chmod(outputPath, 0o755);
+    console.log(`Installed verified Deno ${release.tag_name} at ${outputPath}`);
+    return { path: outputPath, version: release.tag_name };
+  } finally { await rm(temporaryDir, { recursive: true, force: true }); }
+}
+
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isDirectRun) {
   try {
     await installYtDlp();
+    await installDeno();
     console.log('FFmpeg must also be installed and available on PATH for merging and audio conversion.');
   } catch (error) {
     console.error(error.message || 'yt-dlp setup failed.');
@@ -113,4 +168,4 @@ if (isDirectRun) {
   }
 }
 
-export { installYtDlp };
+export { installDeno, installYtDlp };

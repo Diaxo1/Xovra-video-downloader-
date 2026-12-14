@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ffmpegStatic from 'ffmpeg-static';
 import ffprobeStatic from 'ffprobe-static';
-import { installYtDlp } from './setup-engine.mjs';
+import { installDeno, installYtDlp } from './setup-engine.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_DIR = path.join(ROOT, 'engine', 'bin');
@@ -17,6 +17,7 @@ if (!ffmpegPath || !ffprobePath) {
 
 await mkdir(ENGINE_DIR, { recursive: true });
 const ytdlp = await installYtDlp({ outputDir: ENGINE_DIR });
+const deno = await installDeno({ outputDir: ENGINE_DIR });
 const ffmpegDestination = path.join(ENGINE_DIR, `ffmpeg${executableExtension}`);
 const ffprobeDestination = path.join(ENGINE_DIR, `ffprobe${executableExtension}`);
 await copyFile(ffmpegPath, ffmpegDestination);
@@ -44,6 +45,9 @@ const manifest = {
   platform: process.platform,
   architecture: process.arch,
   ytDlpBinary: path.basename(ytdlp.path),
+  ytDlpVersion: ytdlp.version,
+  denoBinary: path.basename(deno.path),
+  denoVersion: deno.version,
   ffmpegBinary: path.basename(ffmpegDestination),
   ffprobeBinary: path.basename(ffprobeDestination),
   ffmpegPackages: packages,
@@ -54,6 +58,7 @@ await writeFile(path.join(ROOT, 'engine', 'THIRD-PARTY-NOTICES.txt'), [
   'Xovra includes the following separately executed media-engine programs:',
   '',
   `yt-dlp: ${ytdlp.version}. Source and license: https://github.com/yt-dlp/yt-dlp`,
+  `Deno: ${deno.version}. Source and MIT license: https://github.com/denoland/deno`,
   'FFmpeg and FFprobe are supplied by the pinned ffmpeg-static and ffprobe-static npm packages.',
   `Package metadata: ${packages.map(item => `${item.name}@${item.version} (${item.license})`).join('; ')}.`,
   'Package license files are included beside these notices when supplied by the package.',

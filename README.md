@@ -8,7 +8,7 @@ This source is published for inspection only; Xovra is not an open-source projec
 
 ## Download
 
-Download the latest desktop version (currently 1.0.7) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
+Download the latest desktop version (currently 1.0.8) from [GitHub Releases](https://github.com/Diaxo1/Xovra-video-downloader-/releases/latest).
 
 - **Windows x64:** use the latest `Xovra-<version>-Setup.exe` branded installer or the matching `.msi` package.
 - **Linux x64:** use `.deb` for Debian or Ubuntu, or `.rpm` for Fedora and other RPM-based distributions.
@@ -26,7 +26,7 @@ The version check requests public release information from GitHub only; it does 
 
 ## The desktop media engine is included
 
-The desktop installers bundle the matching yt-dlp, FFmpeg, and FFprobe programs. They are installed with Xovra, so you do not need Node.js, a separate engine setup, or a system-wide FFmpeg installation.
+The desktop installers bundle the matching yt-dlp, Deno JavaScript runtime, FFmpeg, and FFprobe programs. They are installed with Xovra, so you do not need Node.js, a separate engine setup, or a system-wide FFmpeg installation.
 
 Xovra processes media on your computer. It does not send media files through an Xovra server. Downloads are saved under `Downloads/Xovra`.
 
