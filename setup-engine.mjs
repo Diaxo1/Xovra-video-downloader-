@@ -134,7 +134,9 @@ async function installDeno({ platform = process.platform, arch = process.arch, o
   console.log(`Downloading Deno ${release.tag_name} for ${platform}/${arch}…`);
   const checksumData = await downloadAsset(checksumAsset.browser_download_url, { label: 'Deno SHA-256 checksum', maxBytes: 4096, timeoutMs: 30_000 });
   const archive = await downloadAsset(asset.browser_download_url, { label: 'Deno JavaScript runtime', maxBytes: 150 * 1024 * 1024, timeoutMs: 5 * 60 * 1000 });
-  const expected = checksumData.toString('utf8').trim().match(/^([a-f0-9]{64})/i)?.[1];
+  const checksumText = checksumData.toString('utf8').trim();
+  const expected = checksumText.match(/^\s*Hash\s*:\s*([a-f0-9]{64})\s*$/im)?.[1]
+    || checksumText.match(/^([a-f0-9]{64})/i)?.[1];
   const actual = createHash('sha256').update(archive).digest('hex');
   if (!expected || actual.toLowerCase() !== expected.toLowerCase()) throw new Error('The Deno runtime did not match its published SHA-256 checksum.');
 

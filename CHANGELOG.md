@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.9 — YouTube extraction runtime
+
+- Bundles and checksum-verifies Deno on Windows and Linux, then configures yt-dlp to use it for YouTube JavaScript challenges.
+- Handles both checksum-file formats published for Deno platform archives.
+- Includes the YouTube cookies.txt import added in 1.0.7 for browser decryption failures.
+
 ## 1.0.8 — YouTube format extraction fix
 
 - Bundled and checksum-verified Deno, the JavaScript runtime required by current yt-dlp YouTube extraction.
