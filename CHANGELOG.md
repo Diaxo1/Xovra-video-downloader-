@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 — Source reliability and Instagram support
+
+- Updates desktop installer builds to the latest stable yt-dlp and its included browser-impersonation dependency, improving anonymous extraction for public Instagram posts and other protected source APIs.
+- Adds optional, in-memory Netscape cookies for supported sites. Xovra filters cookies by source domain and removes the temporary cookie file after each request.
+- Replaces generic source-analysis failures with clearer messages for Instagram empty responses, sign-in requirements, rate limits, unsupported links, and missing media.
+- Updates Android to yt-dlp 2026.12.12 and adds curl-cffi for public Instagram extraction on arm64 phones and x86_64 emulators.
+
 ## 1.0.9 — YouTube extraction runtime
 
 - Bundles and checksum-verifies Deno on Windows and Linux, then configures yt-dlp to use it for YouTube JavaScript challenges.

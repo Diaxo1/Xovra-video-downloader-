@@ -7,6 +7,21 @@ from urllib.parse import urlsplit
 from yt_dlp import YoutubeDL
 
 
+def _source_error(error, raw_url):
+    message = str(error)
+    lowered = message.lower()
+    host = (urlsplit(raw_url).hostname or "").lower()
+    if "instagram.com" in host and "empty media response" in lowered:
+        return ValueError("Instagram returned no media for this link. Public posts should work without sign-in; Instagram may be limiting the request or changing its response. Try again later or update Xovra. Private posts require access in your account.")
+    if any(term in lowered for term in ("login required", "you need to log in", "sign in to", "private video", "private post", "authentication required")):
+        return ValueError("This post is private or sign-in restricted. Xovra can only download media available to your account.")
+    if "429" in lowered or "rate limit" in lowered or "too many requests" in lowered:
+        return ValueError("The source is temporarily limiting requests. Wait a while, then try again.")
+    if "unsupported url" in lowered:
+        return ValueError("This link type is not supported by the current Xovra media engine. Update Xovra and try again.")
+    return ValueError(message or "The source could not be analyzed. Check the link and try again.")
+
+
 def _validate_public_url(raw):
     value = (raw or "").strip()
     parsed = urlsplit(value)
@@ -48,8 +63,11 @@ def _format_label(item):
 def analyze(raw_url):
     url = _validate_public_url(raw_url)
     options = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "ignoreerrors": False}
-    with YoutubeDL(options) as ydl:
-        info = ydl.extract_info(url, download=False)
+    try:
+        with YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as error:
+        raise _source_error(error, url) from error
     if not info:
         raise ValueError("This link did not return a media item.")
     formats = []
@@ -87,9 +105,12 @@ def download(raw_url, format_id, output_dir):
         "overwrites": True,
         "continuedl": True,
     }
-    with YoutubeDL(options) as ydl:
-        info = ydl.extract_info(url, download=True)
-        path = ydl.prepare_filename(info)
+    try:
+        with YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=True)
+            path = ydl.prepare_filename(info)
+    except Exception as error:
+        raise _source_error(error, url) from error
     if not os.path.isfile(path):
         raise ValueError("The source did not create a downloadable file.")
     return json.dumps({"path": path, "title": info.get("title") or "Xovra download", "ext": info.get("ext") or "mp4"})

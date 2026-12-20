@@ -87,4 +87,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --title "Xovra Android ${GITHUB_REF_NAME#android-v}" \
-            --notes "Stable signed Xovra Android APK for Android 10 and newer. Install this over an existing stable version to update it; Android may ask you to allow installs from your browser. Keep the same signing key for future updates. Verify the APK with SHA256SUMS.txt."
+            --notes "Stable signed Xovra Android APK for Android 10 and newer. This version updates yt-dlp and adds curl-cffi browser-request support for public Instagram posts and other sources which require it. Public posts are analyzed without sign-in. Install over an existing stable version to update it; keep the same signing key for future updates. Verify the APK with SHA256SUMS.txt."

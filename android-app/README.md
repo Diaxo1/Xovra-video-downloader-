@@ -1,8 +1,8 @@
 # Xovra Android
 
-The Android app is being built as a native, on-device app. This first milestone includes a local Python runtime with yt-dlp and a focused link analyzer/downloader. It only offers single-file video formats that already include audio, plus audio-only formats. It does not yet merge separate video/audio streams or include the desktop clip, convert, compress, and history features.
+The Android app is being built as a native, on-device app. It includes a local Python runtime with yt-dlp and curl-cffi so supported public sources, including Instagram, can make browser-like requests when a site requires them. Public links are analyzed without sign-in. It only offers single-file video formats that already include audio, plus audio-only formats. It does not yet merge separate video/audio streams or include the desktop clip, convert, compress, and history features.
 
-The Android app embeds yt-dlp as a Python package through the MIT-licensed Chaquopy runtime. It does not use the GPL `youtubedl-android` wrapper. The Python package is pinned in `app/build.gradle.kts`; update it with a new Xovra release. Third-party components are listed in `THIRD-PARTY-NOTICES.md`; include complete upstream license texts with every distributable Android package.
+The Android app embeds yt-dlp as a Python package through the MIT-licensed Chaquopy runtime. It does not use the GPL `youtubedl-android` wrapper. The Python package and curl-cffi dependency are pinned in `app/build.gradle.kts`; update them with a new Xovra release. Third-party components are listed in `THIRD-PARTY-NOTICES.md`; include complete upstream license texts with every distributable Android package.
 
 ## Build locally
 

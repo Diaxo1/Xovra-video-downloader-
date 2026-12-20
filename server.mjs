@@ -17,6 +17,7 @@ const HOST = '127.0.0.1';
 let PORT = Number(process.env.XOVRA_PORT || 4317);
 const MAX_BODY = 64 * 1024;
 const MAX_YOUTUBE_COOKIE_FILE = 512 * 1024;
+const MAX_SOURCE_COOKIE_FILE = 512 * 1024;
 const MAX_ANALYSES = 3;
 const MAX_QUEUE = 40;
 const DOWNLOAD_CONCURRENCY = 1;
@@ -37,6 +38,7 @@ const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const COOKIE_BROWSERS = new Set(['brave', 'chrome', 'chromium', 'edge', 'firefox', 'opera', 'safari', 'vivaldi', 'whale']);
 let settings = { cookiesBrowser: '' };
 let importedYouTubeCookies = null;
+let importedSourceCookies = null;
 if (existsSync(SETTINGS_FILE)) {
   try {
     const storedSettings = JSON.parse(readFileSync(SETTINGS_FILE, 'utf8'));
@@ -207,6 +209,46 @@ function isYouTubeUrl(value) {
   } catch { return false; }
 }
 
+const COOKIE_SITE_DOMAINS = new Set([
+  'youtube.com', 'youtu.be', 'tiktok.com', 'instagram.com', 'x.com', 'twitter.com', 't.co',
+  'facebook.com', 'fb.watch', 'dailymotion.com', 'reddit.com', 'vimeo.com', 'twitch.tv', 'soundcloud.com'
+]);
+
+function parseSourceCookieFile(value) {
+  if (typeof value !== 'string' || !value.trim()) throw fail(400, 'Choose a Netscape-format cookies.txt file.', 'source_cookie_file_invalid');
+  if (Buffer.byteLength(value, 'utf8') > MAX_SOURCE_COOKIE_FILE) throw fail(413, 'That cookies file is too large. Export cookies only for the source you need.', 'source_cookie_file_too_large');
+  const lines = value.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const header = lines.find(line => line.trim());
+  if (!/^#(?: Netscape HTTP Cookie File| HTTP Cookie File)$/.test(header || '')) throw fail(400, 'That file is not in Netscape cookies.txt format. Export the site cookies in Netscape format, then try again.', 'source_cookie_format_invalid');
+  const cookies = [];
+  const domains = new Set();
+  for (const line of lines) {
+    if (!line || line.startsWith('#') && !line.startsWith('#HttpOnly_')) continue;
+    const fields = line.split('\t');
+    if (fields.length < 7) continue;
+    const rawDomain = fields[0].replace(/^#HttpOnly_/, '').toLowerCase().replace(/^\./, '').replace(/\.$/, '');
+    const allowed = [...COOKIE_SITE_DOMAINS].some(root => rawDomain === root || rawDomain.endsWith(`.${root}`));
+    if (!allowed || !/^[\w-]+$/.test(fields[5]) || /[\r\n\t;]/.test(fields[6])) continue;
+    cookies.push(line);
+    domains.add(rawDomain);
+  }
+  if (!cookies.length) throw fail(400, 'No cookies for a supported source were found. Export cookies for YouTube, Instagram, TikTok, Facebook, X, Reddit, Vimeo, Twitch, SoundCloud, or Dailymotion.', 'source_cookies_missing');
+  return { text: `${header}\n${cookies.join('\n')}\n`, count: cookies.length, domains: [...domains].sort() };
+}
+
+function sourceCookiesForUrl(sourceUrl) {
+  if (!importedSourceCookies) return null;
+  let host;
+  try { host = new URL(sourceUrl).hostname.toLowerCase().replace(/\.$/, ''); } catch { return null; }
+  const matchingLines = importedSourceCookies.text.split(/\r?\n/).filter(line => {
+    if (!line || line.startsWith('#') && !line.startsWith('#HttpOnly_')) return false;
+    const fields = line.replace(/^#HttpOnly_/, '').split('\t');
+    const domain = fields[0]?.toLowerCase().replace(/^\./, '').replace(/\.$/, '');
+    return Boolean(domain) && (host === domain || host.endsWith(`.${domain}`));
+  });
+  return matchingLines.length ? `${importedSourceCookies.text.split(/\r?\n/, 1)[0]}\n${matchingLines.join('\n')}\n` : null;
+}
+
 function parseYouTubeCookieFile(value) {
   if (typeof value !== 'string' || !value.trim()) throw fail(400, 'Choose a Netscape-format YouTube cookies.txt file.', 'youtube_cookie_file_invalid');
   if (Buffer.byteLength(value, 'utf8') > MAX_YOUTUBE_COOKIE_FILE) throw fail(413, 'That cookies file is too large. Export only YouTube cookies and try again.', 'youtube_cookie_file_too_large');
@@ -258,6 +300,16 @@ async function verifyImportedYouTubeSession(cookieText) {
 
 async function runWithCookies(command, args, options, cookiesBrowser = '') {
   const withJavaScriptRuntime = await ytDlpWithJavaScriptRuntime(args);
+  const sourceCookies = sourceCookiesForUrl(args.at(-1));
+  if (sourceCookies) {
+    await mkdir(DATA_DIR, { recursive: true });
+    const cookieFile = path.join(DATA_DIR, `xovra-source-session-${randomUUID()}.txt`);
+    await writeFile(cookieFile, sourceCookies, { mode: 0o600, flag: 'wx' });
+    const withCookieFile = [...withJavaScriptRuntime];
+    withCookieFile.splice(Math.max(0, withCookieFile.length - 1), 0, '--cookies', cookieFile);
+    try { return await run(command, withCookieFile, options); }
+    finally { await rm(cookieFile, { force: true }).catch(() => {}); }
+  }
   if (importedYouTubeCookies && isYouTubeUrl(args.at(-1))) {
     await mkdir(DATA_DIR, { recursive: true });
     const cookieFile = path.join(DATA_DIR, `xovra-youtube-session-${randomUUID()}.txt`);
@@ -316,13 +368,18 @@ async function checkYouTubeBrowserSignIn(browserValue) {
 function friendlyExtractorError(raw) {
   const text = String(raw || '').replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(-6).join(' ');
   if (/could not copy.*cookie|cookie database|failed to decrypt.*cookie|could not find.*browser/i.test(text)) return 'Xovra could not read that browser’s sign-in. Close the browser completely and try again, or choose another browser in Settings.';
+  if (/instagram sent an empty media response/i.test(text)) return 'Instagram returned no media for this link. Public posts should work without sign-in; Instagram may be limiting the request or changing its response, so update Xovra and try again later. For a private post, use a session from an account that can view it.';
+  if (/checkpoint|challenge_required|challenge required|login_required|login required|you need to log in|please log in/i.test(text)) return 'This source requires a signed-in session. Sign in to the source in your browser, choose that browser in Settings, or import its cookies.txt file. Xovra cannot bypass the source’s access checks.';
+  if (/rate.?limit|too many requests|http error 429|status code 429/i.test(text)) return 'The source is temporarily limiting requests. Wait a while, then try the link again.';
+  if (/empty media response|empty.*response|unable to extract data|could not extract.*(video|media)|no media found/i.test(text)) return 'The source did not return playable media for this link. Check that the post is public or available to your signed-in account, then try again.';
   if (/unsupported url/i.test(text)) return 'This source is not supported by the installed extractor. Update the Xovra engine and try again.';
   if (/private|members.only|sign in|login required|authentication/i.test(text)) return 'This video is private or sign-in restricted. Xovra can download only media the source makes accessible to your current session.';
   if (/no video formats|requested format is not available/i.test(text)) return 'No downloadable formats were returned for this link.';
   if (/copyright|drm|protected/i.test(text)) return 'The source restricts this media. Xovra does not bypass those protections.';
   if (/could not write header|could not find tag for codec|codec .* not supported in container|not supported in the output container|muxer does not support/i.test(text)) return 'This source codec cannot be saved in the selected container without re-encoding. Choose the other container (MP4 or WebM) to keep the source quality.';
   if (/timed out|timeout/i.test(text)) return 'The source took too long to respond. Try again later.';
-  return 'The source could not be analyzed. Check the link and try again.';
+  const detail = text.match(/(?:ERROR:\s*)?(?:\[[^\]]+\]\s*)?(.{20,180})$/i)?.[1]?.trim();
+  return detail ? `The source could not be analyzed: ${detail}` : 'The source could not be analyzed. Check the link and try again.';
 }
 
 async function findBinary(name, args) {
@@ -1044,6 +1101,16 @@ async function handleApi(req, res, pathname) {
     importedYouTubeCookies = null;
     return json(res, 200, { imported: false, cookieCount: 0 });
   }
+  if (req.method === 'GET' && pathname === '/api/source-cookies') return json(res, 200, { imported: Boolean(importedSourceCookies), cookieCount: importedSourceCookies?.count || 0, domains: importedSourceCookies?.domains || [] });
+  if (req.method === 'POST' && pathname === '/api/source-cookies') {
+    const body = await readJson(req, MAX_SOURCE_COOKIE_FILE + 8192);
+    importedSourceCookies = parseSourceCookieFile(body.cookieText);
+    return json(res, 200, { imported: true, cookieCount: importedSourceCookies.count, domains: importedSourceCookies.domains });
+  }
+  if (req.method === 'DELETE' && pathname === '/api/source-cookies') {
+    importedSourceCookies = null;
+    return json(res, 200, { imported: false, cookieCount: 0, domains: [] });
+  }
   if (req.method === 'GET' && pathname === '/api/preferences') return json(res, 200, { cookiesBrowser: settings.cookiesBrowser });
   if (req.method === 'POST' && pathname === '/api/preferences') {
     const body = await readJson(req);
@@ -1178,7 +1245,7 @@ async function serveStatic(req, res, pathname) {
 
 async function startServer({ port = Number(process.env.XOVRA_PORT || 4317) } = {}) {
   await mkdir(DATA_DIR, { recursive: true });
-  const staleCookieChecks = (await readdir(DATA_DIR)).filter(name => /^xovra-youtube-(?:check|session)-[a-f0-9-]+\.txt$/i.test(name));
+  const staleCookieChecks = (await readdir(DATA_DIR)).filter(name => /^xovra-(?:youtube-(?:check|session)|source-session)-[a-f0-9-]+\.txt$/i.test(name));
   await Promise.all(staleCookieChecks.map(name => rm(path.join(DATA_DIR, name), { force: true }).catch(() => {})));
   await mkdir(WORK_DIR, { recursive: true });
   await loadJobs();

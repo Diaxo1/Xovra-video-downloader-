@@ -13,8 +13,8 @@ android {
         applicationId = "com.xovra.mobile"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
@@ -44,7 +44,11 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.13"
-        pip { install("yt-dlp==2026.8.19") }
+        pip {
+            options("--extra-index-url", "https://pypi.flet.dev")
+            install("yt-dlp==2026.12.12")
+            install("curl-cffi==0.16.3")
+        }
     }
 }
 
