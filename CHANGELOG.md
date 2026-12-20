@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 — Public links before browser sign-in
+
+- Analyzes and downloads public links without reading browser cookies, even when a sign-in browser is selected in Settings.
+- Reads the selected browser profile only after a source reports that the link requires a signed-in session.
+
 ## 1.1.0 — Source reliability and Instagram support
 
 - Updates desktop installer builds to the latest stable yt-dlp and its included browser-impersonation dependency, improving anonymous extraction for public Instagram posts and other protected source APIs.

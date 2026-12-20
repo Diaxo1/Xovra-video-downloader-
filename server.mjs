@@ -190,7 +190,11 @@ function run(command, args, { timeout = 15_000, maxOutput = 1024 * 1024, onLine,
         if (errState.buffer) onLine(errState.buffer, 'stderr');
       }
       if (code === 0) finish(null, { stdout, stderr });
-      else finish(fail(502, failureFormatter(stderr || stdout), 'engine_process_failed'));
+      else {
+        const error = fail(502, failureFormatter(stderr || stdout), 'engine_process_failed');
+        error.extractorOutput = stderr || stdout;
+        finish(error);
+      }
     });
     function finish(error, value) {
       if (settled) return;
@@ -319,9 +323,20 @@ async function runWithCookies(command, args, options, cookiesBrowser = '') {
     try { return await run(command, withCookieFile, options); }
     finally { await rm(cookieFile, { force: true }).catch(() => {}); }
   }
-  const withBrowserCookies = withJavaScriptRuntime;
-  if (cookiesBrowser) withBrowserCookies.splice(Math.max(0, withBrowserCookies.length - 1), 0, '--cookies-from-browser', cookiesBrowser);
-  return run(command, withBrowserCookies, options);
+  try {
+    // Public links should never depend on browser-cookie access. Only ask yt-dlp
+    // to read the selected profile when the source explicitly requires a session.
+    return await run(command, withJavaScriptRuntime, options);
+  } catch (error) {
+    if (!cookiesBrowser || !requiresBrowserSession(error.extractorOutput || error.message)) throw error;
+    const withBrowserCookies = [...withJavaScriptRuntime];
+    withBrowserCookies.splice(Math.max(0, withBrowserCookies.length - 1), 0, '--cookies-from-browser', cookiesBrowser);
+    return run(command, withBrowserCookies, options);
+  }
+}
+
+function requiresBrowserSession(raw) {
+  return /private|members.only|login_required|login required|sign in|you need to log in|authentication required|checkpoint_required|challenge_required/i.test(String(raw || ''));
 }
 
 async function ytDlpWithJavaScriptRuntime(args) {
